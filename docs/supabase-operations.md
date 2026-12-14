@@ -20,6 +20,7 @@ npx --yes supabase@3.6.0 db reset
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/account_isolation.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/versioned_budgets.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_service.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_cutover.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -55,17 +56,28 @@ select * from account_internal.verify_legacy_budgets('<account UUID>');
 
 The copy uses the legacy map key as the URL ID, preserves the JSON payload and records the old list order separately. Repeated or obsolete order entries are ignored. IDs not present in the order are appended in deterministic ID order. Keep the existing list ordering behavior when the editor switches: reconstruct the stored order from `legacy_position` for legacy hydration, then apply the editor's existing created-at and number sorting rules. The copy adds no creation or edit timestamps and does not migrate the active selection.
 
-### Cutover checklist for #68 (not implemented by 0003)
+### Cutover checklist for #68
+
+`0005_budget_cutover.sql` installs a per-account switch and both database write gates without activating any account. With the new app and its server secret configured on the **isolated** stack, rehearse a switch on a fresh fixture account (not one already filled by the earlier copy rehearsal):
+
+```sql
+begin;
+set local lock_timeout = '5s';
+select account_internal.cutover_budget_account('<account UUID>');
+commit;
+```
+
+This copies and verifies the final snapshot under a lock that briefly drains legacy budget writers. At commit the versioned writer becomes available for that account and the legacy writer is permanently fenced by a database trigger; other accounts remain on the old writer. A failed operation rolls back the copy and the switch together. The old tab must reload; if it reports an unsaved change during a cutover, recover it from that tab before reloading. The new editor holds unsent or conflicting drafts in `sessionStorage` scoped to the signed-in user and account (same-tab reload only). Resolve a conflict by saving the draft as a copy or explicitly discarding it in favor of the saved version. Closing a tab is not a backup for drafts; download pending drafts if needed and handle the JSON as private data.
 
 1. Pass the production release gate above. Have users save pending edits and close old tabs before the window; retain pending edits that cannot be saved and do not treat them as in the backup. Stop background writers. Fence writes to `budget_store` at the database, including writes from old tabs with valid sessions; a UI flag, a deployment or a table lock alone is not a permanent fence. Check privileged writers separately. Do not enable the new writer yet.
 2. Verify the destination is empty for the account before the first production copy. Run the final copy and parity check in one transaction on the **latest source after the fence**, using a lock that prevents concurrent source writes while copying. This captures changes made since the rehearsal, including deletions, without merging stale rehearsal data. A failed copy, malformed source, or non-zero parity difference means abort; do not overwrite or delete destination rows to force parity. Verify both columns and queries in an isolated rehearsal before running the production procedure.
 3. Switch reads and writes to the new service only after parity and access checks succeed; keep the old writer fenced. Smoke-test original budget links and list order on a migrated account. The old snapshot remains intact and read-only; it is not kept in sync after cutover.
-4. If the release fails **before** accepting new writes, abort the cutover and keep the existing store authoritative. The previous writer can resume only after verifying that no new writes were accepted. The narrow `supabase/rollback/0003_versioned_budgets.sql` is for an **empty** destination only; it refuses to drop a populated table or cascade into later dependencies.
+4. If the transaction has not committed, roll it back and keep the existing store authoritative. After the switch commits, there is no automated return to the legacy writer. Keep the fence in place while investigating; a manual recovery to the old writer requires proving no versioned writes were accepted and rehearsing the recovery separately. The narrow `supabase/rollback/0003_versioned_budgets.sql` is for an **empty** destination only; it refuses to drop a populated table or cascade into later dependencies.
 5. If the release fails **after** accepting new writes, stop both writers and preserve the new rows, versions, and available history. Do not reopen the stale legacy writer or restore over live data. Recover to a compatible service or reconcile all accepted changes (including deletes) into a recovery copy and verify parity before switching traffic. The #68 release must rehearse this recovery using the audit and concurrency mechanisms from #67.
 
 ## Exercise the versioned write service (0004 / #67)
 
-`0004_budget_service.sql` adds the transactional write RPC, private audit rows, and versioned deletions. It does not expose a Next.js endpoint or connect the editor to the service. When testing the server service in a local integration, configure `SUPABASE_BUDGET_SECRET_KEY` with **only the local stack's secret or legacy service-role key**. Do not use a `NEXT_PUBLIC_` prefix. This is a privileged Supabase credential; the ordinary user client remains the only client used for reads.
+`0004_budget_service.sql` adds the transactional write RPC, private audit rows, and versioned deletions. The editor uses it through `/api/budget-sync` only after `0005` activates its account. When testing the server service in a local integration, configure `SUPABASE_BUDGET_SECRET_KEY` with **only the local stack's secret or legacy service-role key**. Do not use a `NEXT_PUBLIC_` prefix. This is a privileged Supabase credential; the ordinary user client remains the only client used for reads.
 
 Each intended write has an operation UUID. Reuse it with the unchanged payload on transport retries; use a new UUID for a new edit after reviewing a version conflict. A replay returns the original committed version, not a promise that it is still the latest. Deletes retain the ID and increment the version while hiding the row from user reads. Audit rows include before/after documents with internal and personal data; they are not accessible to browser or service-role table clients. Before deployment, decide retention and how to purge audit data and tombstone payloads without breaking recovery or reusing retired IDs.
 

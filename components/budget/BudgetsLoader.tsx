@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useStrings } from "@/lib/locale";
+import { CloudBudgetGate } from "./CloudBudgetGate";
 
 // Same client-only rationale as the editor: the list renders persisted
 // budgets, so SSR HTML could mismatch the hydrated state.
@@ -20,5 +21,5 @@ function LoadingFallback() {
 }
 
 export function BudgetsLoader() {
-  return <BudgetsPage />;
+  return <CloudBudgetGate><BudgetsPage /></CloudBudgetGate>;
 }

@@ -22,7 +22,8 @@ const item = z.strictObject({
   title: text, description: text, um: z.enum(UNITS), quantity: amount, price: amount,
   breakdown: breakdown.optional(),
 });
-const budget = z.strictObject({
+// Retain opaque top-level fields on legacy documents without trusting them for authorization.
+const budget = z.looseObject({
   id: budgetIdSchema, number: text, name: text, clientName: text, address: text,
   date: z.union([z.iso.date(), z.literal("")]), ivaPct: amount.max(100), ivaIncluded: z.boolean(),
   intro: text, terms: text, payment: text,

@@ -614,15 +614,14 @@ export function mergePersistedState(
   const p = persisted as Partial<BudgetState> | undefined;
   // Budgets already stored (possibly an explicitly emptied list).
   if (p?.budgets) {
-    const stored: Record<string, Budget> = {};
-    for (const [id, b] of Object.entries(p.budgets)) stored[id] = backfill(b);
+    const stored = Object.fromEntries(Object.entries(p.budgets).map(([id, b]) => [id, backfill(b)]));
     const order = (p.order ?? Object.keys(stored)).filter(
-      (id, index, ids) => stored[id] && ids.indexOf(id) === index,
+      (id, index, ids) => Object.hasOwn(stored, id) && ids.indexOf(id) === index,
     );
     for (const id of Object.keys(stored)) if (!order.includes(id)) order.push(id);
     const budgets = backfillCreatedAt(stored, order);
     const activeId =
-      (p.activeId && budgets[p.activeId] ? p.activeId : undefined) ??
+      (p.activeId && Object.hasOwn(budgets, p.activeId) ? p.activeId : undefined) ??
       sortBudgetIds(order, budgets)[0] ??
       null;
     return { ...current, budgets, order, activeId };

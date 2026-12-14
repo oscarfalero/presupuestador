@@ -19,9 +19,11 @@ const writeResult = z.discriminatedUnion("status", [
 export type BudgetWriteResult = z.infer<typeof writeResult>;
 
 /** Internal server entry point for web writes. Not a route or a Server Action. */
-export async function writeWebBudget(input: unknown): Promise<BudgetWriteResult> {
+export async function writeWebBudget(input: unknown, expected?: { userId: string; accountId: string }): Promise<BudgetWriteResult> {
   const context = await resolveAccountContext();
-  if (!context) return { status: "forbidden" };
+  if (!context || (expected && (expected.userId !== context.userId || expected.accountId !== context.accountId))) {
+    return { status: "forbidden" };
+  }
   const mutation = prepareBudgetMutation(input);
   const config = cloudConfig();
   const secret = process.env.SUPABASE_BUDGET_SECRET_KEY;

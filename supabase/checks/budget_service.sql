@@ -9,6 +9,15 @@ where user_id = 'a0000000-0000-4000-8000-000000000067';
 select set_config('test.service_account_b', account_id::text, true) from public.account_memberships
 where user_id = 'b0000000-0000-4000-8000-000000000067';
 
+-- When 0005 is also installed, enable the new writer for the isolated fixture.
+do $$
+begin
+  if to_regprocedure('account_internal.cutover_budget_account(uuid)') is not null then
+    perform account_internal.cutover_budget_account(current_setting('test.service_account_a')::uuid);
+  end if;
+end;
+$$;
+
 -- A backfilled budget must retain an absent creation timestamp on update.
 insert into public.budgets (account_id, id, document, legacy_position)
 values (current_setting('test.service_account_a')::uuid, 'legacy', '{"id":"legacy"}', 1);
