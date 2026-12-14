@@ -19,6 +19,7 @@ To rebuild **only the disposable local database** and run the isolation checks:
 npx --yes supabase@3.6.0 db reset
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/account_isolation.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/versioned_budgets.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_service.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -61,3 +62,13 @@ The copy uses the legacy map key as the URL ID, preserves the JSON payload and r
 3. Switch reads and writes to the new service only after parity and access checks succeed; keep the old writer fenced. Smoke-test original budget links and list order on a migrated account. The old snapshot remains intact and read-only; it is not kept in sync after cutover.
 4. If the release fails **before** accepting new writes, abort the cutover and keep the existing store authoritative. The previous writer can resume only after verifying that no new writes were accepted. The narrow `supabase/rollback/0003_versioned_budgets.sql` is for an **empty** destination only; it refuses to drop a populated table or cascade into later dependencies.
 5. If the release fails **after** accepting new writes, stop both writers and preserve the new rows, versions, and available history. Do not reopen the stale legacy writer or restore over live data. Recover to a compatible service or reconcile all accepted changes (including deletes) into a recovery copy and verify parity before switching traffic. The #68 release must rehearse this recovery using the audit and concurrency mechanisms from #67.
+
+## Exercise the versioned write service (0004 / #67)
+
+`0004_budget_service.sql` adds the transactional write RPC, private audit rows, and versioned deletions. It does not expose a Next.js endpoint or connect the editor to the service. When testing the server service in a local integration, configure `SUPABASE_BUDGET_SECRET_KEY` with **only the local stack's secret or legacy service-role key**. Do not use a `NEXT_PUBLIC_` prefix. This is a privileged Supabase credential; the ordinary user client remains the only client used for reads.
+
+Each intended write has an operation UUID. Reuse it with the unchanged payload on transport retries; use a new UUID for a new edit after reviewing a version conflict. A replay returns the original committed version, not a promise that it is still the latest. Deletes retain the ID and increment the version while hiding the row from user reads. Audit rows include before/after documents with internal and personal data; they are not accessible to browser or service-role table clients. Before deployment, decide retention and how to purge audit data and tombstone payloads without breaking recovery or reusing retired IDs.
+
+For the local end-to-end rehearsal, use two independent connections with fictional data: keep the first transaction open after updating budget A, then try writing budget B in the same account from the second connection. B must not wait on A. An update to A based on A's old version must wait for the first commit and then report a conflict. Repeat the same operation UUID and verify there is only one successful audit row.
+
+`supabase/rollback/0004_budget_service.sql` is a narrow schema rollback **before** the new service accepts any writes. It refuses to remove the RPC, audit table and deletion support if it finds committed audit rows or tombstones. After writes, follow the cutover recovery checklist instead.
