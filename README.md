@@ -62,6 +62,10 @@ account's cache is dropped locally and never uploaded. Signing out
 clears the on-device cache. Afterwards every edit syncs with a short
 debounce (last write wins).
 
+## Local Supabase and database safety
+
+For cloud development, use a local Supabase stack and fictional data. See the [Supabase operations runbook](docs/supabase-operations.md) for setup, isolation checks, the production backup and restore gate, and the rollback for account provisioning. Do not apply a production migration before verifying a restorable backup.
+
 ## Deploy (Vercel, issue #47)
 
 1. https://vercel.com → Add New → Project → import
