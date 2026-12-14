@@ -18,6 +18,7 @@ To rebuild **only the disposable local database** and run the isolation checks:
 ```bash
 npx --yes supabase@3.6.0 db reset
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/account_isolation.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/versioned_budgets.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -38,3 +39,25 @@ Migration `0002_account_isolation.sql` adds account metadata and an Auth provisi
 
 - Before any later migration or feature uses these account IDs, rehearse `supabase/rollback/0002_account_isolation.sql` locally or in the isolated recovery project. It removes only the objects added by `0002`, leaves Auth users and the existing stores intact, and fails instead of cascading through unexpected dependent objects. Reconcile migration history if the forward migration was tracked by the CLI.
 - If a later feature already references account IDs, **do not run this rollback**. Keep the application and database versions aligned and use that release's tested rollback plan. If recovery from a dump is necessary, restore to a fresh project first and reconcile writes made after the snapshot before redirecting production traffic. Do not overwrite the live database with an old dump.
+
+## Rehearse the budget copy (0003 / #66)
+
+`0003_versioned_budgets.sql` creates the destination and operator functions. Applying it **does not copy or change existing data**. The editor still uses `budget_store`. Only rehearse the copy on local fictional data or in the isolated recovery environment; never prefill the production destination while the old writer is active.
+
+In the isolated database, use an operator session and the account UUID from `public.account_memberships`. Before copying, verification should show the uncopied rows as missing. After copying, matching counts and **zero missing, different and extra rows** are required. A second copy must return `0`:
+
+```sql
+select * from account_internal.verify_legacy_budgets('<account UUID>');
+select account_internal.backfill_legacy_budgets('<account UUID>');
+select * from account_internal.verify_legacy_budgets('<account UUID>');
+```
+
+The copy uses the legacy map key as the URL ID, preserves the JSON payload and records the old list order separately. Repeated or obsolete order entries are ignored. IDs not present in the order are appended in deterministic ID order. Keep the existing list ordering behavior when the editor switches: reconstruct the stored order from `legacy_position` for legacy hydration, then apply the editor's existing created-at and number sorting rules. The copy adds no creation or edit timestamps and does not migrate the active selection.
+
+### Cutover checklist for #68 (not implemented by 0003)
+
+1. Pass the production release gate above. Have users save pending edits and close old tabs before the window; retain pending edits that cannot be saved and do not treat them as in the backup. Stop background writers. Fence writes to `budget_store` at the database, including writes from old tabs with valid sessions; a UI flag, a deployment or a table lock alone is not a permanent fence. Check privileged writers separately. Do not enable the new writer yet.
+2. Verify the destination is empty for the account before the first production copy. Run the final copy and parity check in one transaction on the **latest source after the fence**, using a lock that prevents concurrent source writes while copying. This captures changes made since the rehearsal, including deletions, without merging stale rehearsal data. A failed copy, malformed source, or non-zero parity difference means abort; do not overwrite or delete destination rows to force parity. Verify both columns and queries in an isolated rehearsal before running the production procedure.
+3. Switch reads and writes to the new service only after parity and access checks succeed; keep the old writer fenced. Smoke-test original budget links and list order on a migrated account. The old snapshot remains intact and read-only; it is not kept in sync after cutover.
+4. If the release fails **before** accepting new writes, abort the cutover and keep the existing store authoritative. The previous writer can resume only after verifying that no new writes were accepted. The narrow `supabase/rollback/0003_versioned_budgets.sql` is for an **empty** destination only; it refuses to drop a populated table or cascade into later dependencies.
+5. If the release fails **after** accepting new writes, stop both writers and preserve the new rows, versions, and available history. Do not reopen the stale legacy writer or restore over live data. Recover to a compatible service or reconcile all accepted changes (including deletes) into a recovery copy and verify parity before switching traffic. The #68 release must rehearse this recovery using the audit and concurrency mechanisms from #67.
