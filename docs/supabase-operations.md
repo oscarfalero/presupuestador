@@ -21,6 +21,7 @@ psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_ST
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/versioned_budgets.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_service.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_cutover.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_realtime.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -84,3 +85,11 @@ Each intended write has an operation UUID. Reuse it with the unchanged payload o
 For the local end-to-end rehearsal, use two independent connections with fictional data: keep the first transaction open after updating budget A, then try writing budget B in the same account from the second connection. B must not wait on A. An update to A based on A's old version must wait for the first commit and then report a conflict. Repeat the same operation UUID and verify there is only one successful audit row.
 
 `supabase/rollback/0004_budget_service.sql` is a narrow schema rollback **before** the new service accepts any writes. It refuses to remove the RPC, audit table and deletion support if it finds committed audit rows or tombstones. After writes, follow the cutover recovery checklist instead.
+
+## Check live refresh (0006 / #69)
+
+Keep Realtime enabled in the local stack. Apply `0006` and cut over a fictional account before opening the same budget in two independent browser sessions. An edit saved in the first must appear in the second without reloading. Repeat while typing in an inline field in the second: the field must keep its draft, and committing it must show a conflict without changing the saved version. In the list, test creation and deletion from the other session.
+
+For a reconnect rehearsal, stop only the disposable Realtime container (`docker stop supabase_realtime_presupuestador-local`), save an edit, then restart it (`docker start supabase_realtime_presupuestador-local`). The second editor should catch up without a reload. Try joining the first account's private `budget-changes:<account UUID>` topic with the second account's JWT; the join must be denied. Sign out or switch accounts and confirm the earlier account no longer updates the screen.
+
+`budget_changed` messages are private hints containing only `id` and `version`; the browser fetches authorized documents from `/api/budget-sync`. The first join and each rejoin fetch the current snapshot instead of relying on message retention. Before deployment verify that private Database Broadcast is available in the target Supabase project.

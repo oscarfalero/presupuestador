@@ -9,7 +9,8 @@ import { mergePersistedState, useBudgetStore } from "@/lib/store";
 import { getBrowserClient } from "@/lib/supabase";
 import { useSyncStore } from "@/lib/sync-status";
 import {
-  acknowledgeBudget, fetchBudgetPage, nextBudgetMutation, orderVersionedRows, stageBudget,
+  acknowledgeBudget, fetchBudgetPage, nextBudgetMutation, orderVersionedRows,
+  parseBudgetChangeHint, reconcileBudgetVersion, stageBudget,
   type BudgetBootPage, type PendingBudget, type VersionedRow,
 } from "@/lib/versioned-sync";
 
@@ -33,6 +34,12 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
     const companyIo = supabaseCompanyIo(client);
     const { setStatus, setBudgetReady } = useSyncStore.getState();
     const versions = new Map<string, number>();
+    const received = new Map<string, number>();
+    const hints = new Map<string, number>();
+    const heldWhileEditing = new Set<string>();
+    const verifyAfterReplay = new Set<string>();
+    const lifetime = new AbortController();
+    let catchUp = false;
     let pending = new Map<string, PendingBudget>();
     let cancelled = false;
     let running = false;
@@ -68,16 +75,132 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
       }
     }
 
-    function schedule() {
+    function readPage(params?: URLSearchParams) {
+      return fetchBudgetPage(params, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]));
+    }
+
+    async function readSnapshot(first?: Initial) {
+      let page = first ?? await readPage();
+      assertScope(page);
+      const rows = [...page.rows];
+      while (page.after && alive()) {
+        const cursor = page.after;
+        page = await readPage(new URLSearchParams({ after: cursor }));
+        assertScope(page);
+        if (page.after === cursor) throw new Error("Duplicate budget cursor");
+        rows.push(...page.rows);
+      }
+      return rows;
+    }
+
+    function schedule(delay = 600) {
       clearTimeout(timer);
-      timer = setTimeout(() => { void flush(); }, 600);
+      timer = setTimeout(() => { void flush(); }, delay);
+    }
+
+    function requestCatchUp() {
+      if (!alive()) return;
+      catchUp = true;
+      schedule(0);
+    }
+
+    function receiveHint(payload: unknown) {
+      const hint = parseBudgetChangeHint(payload);
+      if (!alive() || !hint || hint.version <= Math.max(versions.get(hint.id) ?? 0, received.get(hint.id) ?? 0)) return;
+      hints.set(hint.id, Math.max(hints.get(hint.id) ?? 0, hint.version));
+      if (hints.size >= 32) { hints.clear(); catchUp = true; }
+      schedule(0);
+    }
+
+    function onEditorBlur() {
+      for (const id of heldWhileEditing) if (!hints.has(id)) hints.set(id, 0);
+      if (heldWhileEditing.size) { heldWhileEditing.clear(); schedule(0); }
+    }
+
+    function onVisible() {
+      if (document.visibilityState === "visible") requestCatchUp();
+    }
+
+    function applyRemote(updates: ReadonlyMap<string, { row?: VersionedRow; notifiedVersion?: number }>) {
+      if (!alive()) return;
+      const focused = document.activeElement;
+      const editingId = focused?.matches("input, textarea, [contenteditable=true]")
+        ? focused.closest<HTMLElement>("[data-budget-editor]")?.dataset.budgetEditor : undefined;
+      const current = useBudgetStore.getState();
+      let documents: Map<string, Budget> | undefined;
+      let blocked = false;
+      for (const [id, { row, notifiedVersion }] of updates) {
+        const entry = pending.get(id);
+        const decision = reconcileBudgetVersion(versions.get(id), row?.version, entry);
+        if (decision === "replay") { verifyAfterReplay.add(id); continue; }
+        if ((decision === "replace" || decision === "remove") && id === editingId) {
+          // Inline fields may still hold an uncommitted draft outside Zustand.
+          heldWhileEditing.add(id);
+          continue;
+        }
+        const watermark = Math.max(row?.version ?? 0, notifiedVersion ?? 0);
+        if (watermark > (received.get(id) ?? 0)) received.set(id, watermark);
+        if (decision === "conflict" && entry && entry.blocked !== "conflict") {
+          pending.set(id, { ...entry, blocked: "conflict" });
+          blocked = true;
+        }
+        if (decision !== "replace" && decision !== "remove") continue;
+        documents ??= new Map(Object.entries(current.budgets));
+        if (row) {
+          versions.set(id, row.version);
+          documents.set(id, { ...row.document, id });
+        } else {
+          versions.delete(id);
+          documents.delete(id);
+        }
+      }
+      if (documents) {
+        const order = [...new Set([...current.order, ...documents.keys()])];
+        applying = true;
+        try {
+          useBudgetStore.setState(mergePersistedState({ budgets: Object.fromEntries(documents), order, activeId: current.activeId }, current));
+        } finally { applying = false; }
+      }
+      if (blocked) persist();
+    }
+
+    async function refreshRemote() {
+      const batch = new Map(hints);
+      const full = catchUp;
+      catchUp = false;
+      if (full) {
+        // Scan only on join/reconnect, never on a regular notification.
+        const rows = await readSnapshot();
+        const updates = new Map<string, { row?: VersionedRow }>();
+        for (const id of [...versions.keys(), ...pending.keys()]) updates.set(id, {});
+        for (const row of orderVersionedRows(rows)) updates.set(row.id, { row });
+        applyRemote(updates);
+      }
+      for (const [id, version] of batch) {
+        if (!alive()) return;
+        if (!version || version > Math.max(versions.get(id) ?? 0, received.get(id) ?? 0)) {
+          const page = await readPage(new URLSearchParams({ id }));
+          assertScope(page);
+          const row = page.rows[0];
+          if (row && row.version < version) throw new Error("Budget read is behind its notification");
+          applyRemote(new Map([[id, { row, notifiedVersion: version }]]));
+        }
+        // Keep newer signals that arrived during the read, and leave unread hints
+        // queued if a request failed so a later retry can recover them.
+        if (hints.get(id) === version) hints.delete(id);
+      }
     }
 
     async function flush() {
       if (running || !alive() || !useSyncStore.getState().budgetReady) return;
       running = true;
       networkError = false;
+      let refreshFailed = false;
       try {
+        if (catchUp || hints.size) {
+          try { await refreshRemote(); }
+          catch { catchUp = refreshFailed = true; }
+        }
         for (const id of [...pending.keys()]) {
           const entry = pending.get(id);
           if (!entry || !alive()) continue;
@@ -90,6 +213,7 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
             method: "POST",
             headers: { "Content-Type": "application/json", "X-Budget-User": initial.userId, "X-Budget-Account": initial.accountId },
             body: JSON.stringify(mutation),
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
           });
           if (!alive()) return;
           const result = await response.json() as { status: string; version?: number };
@@ -99,10 +223,13 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
             const version = result.version!;
             if (mutation.action === "delete") versions.delete(id);
             else versions.set(id, version);
+            received.set(id, Math.max(received.get(id) ?? 0, version));
+            if (verifyAfterReplay.delete(id) && !hints.has(id)) hints.set(id, 0);
             const remainder = acknowledgeBudget(latest, mutation, version);
             if (remainder) pending.set(id, remainder);
             else pending.delete(id);
           } else if (["conflict", "not_found", "idempotency_conflict"].includes(result.status)) {
+            verifyAfterReplay.delete(id);
             pending.set(id, { ...latest, blocked: "conflict" });
           } else if (result.status === "invalid") {
             // Edits made while a rejected payload was in flight get their own attempt.
@@ -128,7 +255,9 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
             !profilesEqual(companyBaseline, useCompanyStore.getState().profile);
           setStatus(networkError || [...pending.values()].some((entry) => entry.blocked) ? "error" : hasWork ? "saving" : "synced");
           updateNotice();
-          if (!networkError && hasWork) schedule();
+          if ((catchUp || hints.size) && (!refreshFailed || (navigator.onLine && document.visibilityState === "visible"))) {
+            schedule(refreshFailed ? 5_000 : 0);
+          } else if (!networkError && hasWork) schedule();
         }
       }
     }
@@ -137,7 +266,7 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
       const entry = pending.get(id);
       if (!entry?.blocked) return;
       try {
-        const page = await fetchBudgetPage(new URLSearchParams({ id }));
+        const page = await readPage(new URLSearchParams({ id }));
         assertScope(page);
         if (!alive() || pending.get(id) !== entry) return;
         if (copy && entry.draft) useBudgetStore.getState().duplicateBudget(id, suffix);
@@ -160,7 +289,8 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
           useBudgetStore.setState(mergePersistedState({ budgets, order, activeId: current.activeId }, current));
         } finally { applying = false; }
         persist();
-        schedule();
+        if (!hints.has(id)) hints.set(id, 0);
+        schedule(0);
       } catch {
         networkError = true;
         updateNotice();
@@ -177,17 +307,9 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
     }
 
-    async function boot() {
+    const boot = async () => {
       const profilePromise = companyIo.load(initial.userId).then((value) => ({ value }), () => ({ value: null, failed: true }));
-      const rows: VersionedRow[] = [...initial.rows];
-      let cursor = initial.after;
-      while (cursor && alive()) {
-        const page = await fetchBudgetPage(new URLSearchParams({ after: cursor }));
-        assertScope(page);
-        if (page.after === cursor) throw new Error("Duplicate budget cursor");
-        rows.push(...page.rows);
-        cursor = page.after;
-      }
+      const rows = await readSnapshot(initial);
       const profile = await profilePromise;
       if (!alive()) return;
       if ("failed" in profile) throw new Error("Company profile unavailable");
@@ -221,21 +343,30 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
           else pending.delete(id);
         }
         if (changed) { persist(); schedule(); }
-      }), useCompanyStore.subscribe(schedule));
+      }), useCompanyStore.subscribe(() => schedule()));
       actions.current = { retry: () => { void flush(); }, recover: (id, copy, suffix) => { void recover(id, copy, suffix); }, download };
-      window.addEventListener("online", schedule);
+      window.addEventListener("online", requestCatchUp);
+      document.addEventListener("visibilitychange", onVisible);
+      document.addEventListener("focusout", onEditorBlur);
       setBudgetReady(true);
       if (pending.size) { updateNotice(); schedule(); }
       else setStatus("synced");
       if (storageError) updateNotice();
-    }
+      const channel = client.channel(`budget-changes:${initial.accountId}`, { config: { private: true } })
+        .on("broadcast", { event: "budget_changed" }, ({ payload }) => receiveHint(payload))
+        .subscribe((status) => { if (status === "SUBSCRIBED") requestCatchUp(); });
+      unsubs.push(() => { void client.removeChannel(channel); });
+    };
 
     void boot().catch(() => { if (alive()) setStatus("error"); });
     return () => {
       cancelled = true;
+      lifetime.abort();
       clearTimeout(timer);
       unsubs.forEach((unsub) => unsub());
-      window.removeEventListener("online", schedule);
+      window.removeEventListener("online", requestCatchUp);
+      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("focusout", onEditorBlur);
       actions.current = null;
     };
   }, [initial, isCurrent]);

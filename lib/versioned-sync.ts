@@ -56,8 +56,30 @@ export function orderVersionedRows(rows: VersionedRow[]) {
   });
 }
 
-export async function fetchBudgetPage(params?: URLSearchParams): Promise<BudgetBootPage> {
-  const response = await fetch(params ? `/api/budget-sync?${params}` : "/api/budget-sync", { cache: "no-store" });
+export interface BudgetChangeHint { id: string; version: number }
+
+export function parseBudgetChangeHint(value: unknown): BudgetChangeHint | undefined {
+  if (!value || typeof value !== "object") return;
+  const { id, version } = value as Partial<BudgetChangeHint>;
+  if (typeof id === "string" && id.length > 0 && id.length <= 255 &&
+      typeof version === "number" && Number.isSafeInteger(version) && version > 0) return { id, version };
+}
+
+/** A notification is only a hint; decisions use the authorized read. */
+export function reconcileBudgetVersion(known: number | undefined, remote: number | undefined, pending?: PendingBudget) {
+  if (remote !== undefined && remote < (known ?? 0)) return "ignore";
+  if (pending) {
+    if ((remote ?? null) === pending.baseVersion) return "ignore";
+    // A previous POST may have committed even if its response was lost. Replay
+    // its original operation before deciding whether this is another writer.
+    return pending.sent && !pending.blocked ? "replay" : "conflict";
+  }
+  if (known === remote) return "ignore";
+  return remote === undefined ? "remove" : "replace";
+}
+
+export async function fetchBudgetPage(params?: URLSearchParams, signal?: AbortSignal): Promise<BudgetBootPage> {
+  const response = await fetch(params ? `/api/budget-sync?${params}` : "/api/budget-sync", { cache: "no-store", signal });
   if (!response.ok) throw new Error("Budget snapshot not available");
   return await response.json() as BudgetBootPage;
 }

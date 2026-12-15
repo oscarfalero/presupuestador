@@ -1,9 +1,48 @@
 import { describe, expect, it } from "vitest";
 import { createBudget } from "./budget-types";
-import { acknowledgeBudget, nextBudgetMutation, orderVersionedRows, stageBudget, type PendingBudget } from "./versioned-sync";
+import {
+  acknowledgeBudget, nextBudgetMutation, orderVersionedRows, parseBudgetChangeHint,
+  reconcileBudgetVersion, stageBudget, type PendingBudget,
+} from "./versioned-sync";
 
 const original = createBudget({ id: "legacy-link", name: "Draft" });
 const op = () => "68000000-0000-4000-8000-000000000001";
+
+describe("versioned realtime", () => {
+  it("takes only the ID and version from a notification and rejects invalid hints", () => {
+    expect(parseBudgetChangeHint({ id: "legacy-link", version: 3, document: original }))
+      .toEqual({ id: "legacy-link", version: 3 });
+    for (const payload of [null, {}, { id: "", version: 3 }, { id: "a", version: "3" }, { id: "a", version: 0 }, { id: "a", version: 1.5 }]) {
+      expect(parseBudgetChangeHint(payload)).toBeUndefined();
+    }
+  });
+
+  it("ignores old or duplicate reads and applies confirmed creates, updates and deletions", () => {
+    expect(reconcileBudgetVersion(3, 2)).toBe("ignore");
+    expect(reconcileBudgetVersion(3, 3)).toBe("ignore");
+    expect(reconcileBudgetVersion(3, 4)).toBe("replace");
+    expect(reconcileBudgetVersion(undefined, 1)).toBe("replace");
+    expect(reconcileBudgetVersion(3, undefined)).toBe("remove");
+    expect(reconcileBudgetVersion(undefined, undefined)).toBe("ignore");
+  });
+
+  it("protects unsent drafts, even if a reconnect already saw the newer version", () => {
+    const pending = { baseVersion: 2, draft: original };
+    expect(reconcileBudgetVersion(3, 3, pending)).toBe("conflict");
+    expect(reconcileBudgetVersion(2, undefined, pending)).toBe("conflict");
+    expect(reconcileBudgetVersion(2, 2, pending)).toBe("ignore");
+    expect(reconcileBudgetVersion(undefined, undefined, { ...pending, baseVersion: null })).toBe("ignore");
+  });
+
+  it("lets the idempotent write receipt settle a notification racing a sent draft", () => {
+    const draft = { baseVersion: 2, draft: original };
+    const sent = nextBudgetMutation(original.id, draft, op)!;
+    const inFlight = { ...draft, sent };
+    expect(reconcileBudgetVersion(2, 3, inFlight)).toBe("replay");
+    expect(nextBudgetMutation(original.id, inFlight, () => "wrong")).toBe(sent);
+    expect(reconcileBudgetVersion(3, 3, acknowledgeBudget(inFlight, sent, 3))).toBe("ignore");
+  });
+});
 
 describe("versioned outbox", () => {
   it("creates a new budget, but a create removed before transmission is a no-op", () => {
