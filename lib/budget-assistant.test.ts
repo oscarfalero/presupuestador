@@ -3,17 +3,20 @@ import { budgetAssistantTurn } from "./budget-assistant";
 import { localAssistantReply } from "./budget-assistant-edits";
 import { createBudget } from "./budget-types";
 
-const mocks = vi.hoisted(() => ({ context: vi.fn(), client: vi.fn(), write: vi.fn(), rpc: vi.fn(), attachment: vi.fn() }));
+const mocks = vi.hoisted(() => ({ context: vi.fn(), client: vi.fn(), write: vi.fn(), rpc: vi.fn(),
+  begin: vi.fn(), finish: vi.fn(), history: vi.fn(), attachment: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("./account-context", () => ({ resolveAccountContext: mocks.context }));
 vi.mock("./supabase-server", () => ({ createAuthedServerClient: mocks.client }));
 vi.mock("./budget-service", () => ({ writeAssistantBudget: mocks.write, budgetRpcClient: () => ({ rpc: mocks.rpc }) }));
+vi.mock("./assistant-turn-store", () => ({ beginAssistantTurn: mocks.begin, finishAssistantTurn: mocks.finish, readAssistantTurns: mocks.history }));
 vi.mock("./assistant-attachments", () => ({ readAssistantAttachment: mocks.attachment }));
 
 const actor = { userId: "user-a", accountId: "account-a", role: "owner" };
 const scope = { userId: actor.userId, accountId: actor.accountId };
 const input = { requestId: "b0000000-0000-4000-8000-000000000001", budgetId: null, locale: "es" as const,
-  history: [], message: "Prepara un presupuesto para pintar el piso" };
+  message: "Prepara un presupuesto para pintar el piso" };
+const lease = "a0000000-0000-4000-8000-000000000071";
 const provider = vi.fn();
 const walls = { id: "walls", title: "Paredes", chapterId: "painting", order: 0, code: "1.1", description: "", um: "m2" as const, quantity: 20, price: 12.5 };
 const document = createBudget({ id: "budget-a", name: "Pintura", clientName: "Private customer", address: "Private address",
@@ -38,6 +41,9 @@ beforeEach(() => {
   mocks.context.mockResolvedValue(actor);
   mocks.rpc.mockResolvedValue({ data: null });
   mocks.write.mockResolvedValue({ status: "applied", version: 4, replayed: false });
+  mocks.begin.mockResolvedValue({ status: "started", lease });
+  mocks.finish.mockResolvedValue(true);
+  mocks.history.mockResolvedValue({ status: "ok", turns: [{ message: "Contexto guardado", reply: { message: "Lo recuerdo" } }] });
   mockBudget(null);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -60,8 +66,11 @@ describe("web assistant pilot boundary", () => {
     expect(await budgetAssistantTurn({ ...input, budgetId: "budget-a" }, scope)).toMatchObject({ status: "ok", message: expect.stringContaining("20 → 18"), budgetId: "budget-a", version: 4 });
     expect(query.eq).toHaveBeenCalledWith("account_id", scope.accountId);
     expect(query.eq).toHaveBeenCalledWith("id", "budget-a");
-    expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ action: "update", operationId: input.requestId, expectedVersion: 3 }), scope);
+    expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ action: "update", operationId: input.requestId, expectedVersion: 3 }), scope, lease);
+    expect(mocks.finish).toHaveBeenCalledWith(scope, { ...input, budgetId: "budget-a" }, lease, expect.objectContaining({ status: "ok", version: 4 }));
     const body = provider.mock.calls[0][1].body as string;
+    expect(body).toContain("Contexto guardado");
+    expect(mocks.history).toHaveBeenCalledWith(scope, "budget-a", 4, false);
     expect(body).toContain("Paredes");
     expect(body).not.toContain("Private customer");
     expect(body).not.toContain("Private address");
@@ -85,14 +94,29 @@ describe("web assistant pilot boundary", () => {
     reply({ message: "Nuevo", edit: { kind: "create", operations: [{ op: "set_details", fields: { name: "Sin IVA", ivaPct: null } }] } });
     expect(await budgetAssistantTurn(input, scope)).toMatchObject({ status: "ok", message: expect.stringContaining("Total provisional") });
     expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ action: "create", budgetId: input.requestId,
-      document: expect.objectContaining({ name: "Sin IVA", ivaPending: true }) }), scope);
+      document: expect.objectContaining({ name: "Sin IVA", ivaPending: true }) }), scope, lease);
   });
 
   it("replays a saved turn before invoking the provider", async () => {
-    mocks.rpc.mockResolvedValueOnce({ data: { budgetId: "budget-a", version: 4, action: "update" } });
+    mocks.begin.mockResolvedValueOnce({ status: "replay", reply: { status: "ok", message: "Guardado", budgetId: "budget-a", version: 4 } });
     expect(await budgetAssistantTurn({ ...input, budgetId: "budget-a" }, scope)).toMatchObject({ status: "ok", budgetId: "budget-a", version: 4 });
     expect(provider).not.toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
+  });
+
+  it("doesn't call the provider for a shared quota denial or an in-flight duplicate", async () => {
+    mocks.begin.mockResolvedValueOnce({ status: "limited" }).mockResolvedValueOnce({ status: "in_progress" });
+    expect(await budgetAssistantTurn(input, scope)).toEqual({ status: "limited" });
+    expect(await budgetAssistantTurn(input, scope)).toEqual({ status: "in_progress" });
+    expect(provider).not.toHaveBeenCalled();
+    expect(mocks.finish).not.toHaveBeenCalled();
+  });
+
+  it("recovers a budget receipt if the write succeeded before a chat turn could be saved", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: { budgetId: "budget-a", version: 4, action: "update" } });
+    expect(await budgetAssistantTurn({ ...input, budgetId: "budget-a" }, scope)).toMatchObject({ status: "ok", budgetId: "budget-a", version: 4 });
+    expect(provider).not.toHaveBeenCalled();
+    expect(mocks.finish).toHaveBeenCalledWith(scope, { ...input, budgetId: "budget-a" }, lease, expect.objectContaining({ version: 4 }));
   });
 
   it("does not send an inaccessible budget or accept a provider delete action", async () => {
@@ -101,6 +125,7 @@ describe("web assistant pilot boundary", () => {
     reply({ message: "Done", edit: { kind: "update", operations: [{ op: "delete_item", id: "walls" }] } });
     expect(await budgetAssistantTurn(input, scope)).toEqual({ status: "unavailable" });
     expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.finish).toHaveBeenLastCalledWith(scope, input, lease, null);
   });
 
   it("never turns untrusted document evidence into a versioned write", async () => {
