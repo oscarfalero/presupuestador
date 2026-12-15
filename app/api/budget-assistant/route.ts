@@ -4,7 +4,7 @@ import { isSameOrigin } from "@/lib/web-request";
 
 const uuid = z.uuid();
 const codes: Record<string, number> = { forbidden: 403, invalid: 400, not_found: 404, limited: 429,
-  unconfigured: 503, unavailable: 503, context_unavailable: 409, conflict: 409, no_revision: 404 };
+  unconfigured: 503, unavailable: 503, context_unavailable: 409, attachment_unavailable: 409, conflict: 409, no_revision: 404 };
 const send = (payload: { status: string }) => Response.json(payload, { status: codes[payload.status] ?? 200,
   headers: { "Cache-Control": "private, no-store" } });
 
@@ -37,7 +37,7 @@ export async function GET(request: Request) {
   try {
     const access = await assistantAccess(scope);
     if (!access) return send({ status: "forbidden" });
-    const result = { status: "ok", connected: access.connected, demo: access.demo };
+    const result = { status: "ok", connected: access.connected, demo: access.demo, attachments: process.env.BUDGET_ASSISTANT_ATTACHMENTS === "1" };
     return send(result);
   } catch { return send({ status: "unavailable" }); }
 }
