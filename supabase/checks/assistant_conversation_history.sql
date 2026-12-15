@@ -14,6 +14,7 @@ declare
   request_one uuid := gen_random_uuid();
   request_two uuid := gen_random_uuid();
   request_extra uuid;
+  attachment uuid := gen_random_uuid();
   lease uuid;
   response jsonb;
   answer constant jsonb := '{"status":"ok","message":"Respuesta privada"}';
@@ -69,9 +70,21 @@ begin
     or (select sum(failed) from account_internal.assistant_usage_minutes where account_id = account) <> 4 then
     raise exception 'Quota and metrics must be shared without retaining failed prompts'; end if;
 
+  request_extra := gen_random_uuid();
+  response := public.begin_assistant_turn(other_account,outsider,request_extra,null,'Lee el archivo','es',attachment);
+  lease := (response ->> 'lease')::uuid;
+  if lease is null
+    or public.begin_assistant_turn(other_account,outsider,request_extra,null,'Lee el archivo','es') ->> 'status' is distinct from 'conflict'
+    or public.write_assistant_turn_budget(other_account,outsider,request_extra,lease,request_extra::text,'create',null,'{}') ->> 'status' is distinct from 'forbidden'
+    or not public.finish_assistant_turn(other_account,outsider,request_extra,lease,null,'Lee el archivo','es',answer,attachment) then
+    raise exception 'Document turn must bind the attachment to the receipt and never authorize a write'; end if;
+  if jsonb_array_length(public.read_assistant_turns(other_account,outsider,null) -> 'turns') <> 1
+    or public.read_assistant_turns(other_account,outsider,null,4,false) -> 'turns' is distinct from '[]'::jsonb then
+    raise exception 'Document replies must be visible in chat but absent from editing context'; end if;
+
   update account_internal.assistant_turns set expires_at = now() - interval '1 second' where account_id = account;
   if public.purge_expired_assistant_turns() ->> 'turns' <> '6'
-    or has_function_privilege('authenticated','public.begin_assistant_turn(uuid,uuid,uuid,text,text,text)','execute')
+    or has_function_privilege('authenticated','public.begin_assistant_turn(uuid,uuid,uuid,text,text,text,uuid)','execute')
     or has_table_privilege('authenticated','account_internal.assistant_turns','select,update') then
     raise exception 'Expired turns must purge and browser roles must not bypass the boundary'; end if;
 end $$;

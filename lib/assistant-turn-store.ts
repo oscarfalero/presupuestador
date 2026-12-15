@@ -10,7 +10,7 @@ const reply = z.strictObject({ status: z.literal("ok"), message: z.string().min(
 export type AssistantSavedReply = z.infer<typeof reply>;
 const savedTurn = z.strictObject({ requestId: z.uuid(), message: z.string().min(1).max(2000), reply });
 export type AssistantSavedTurn = z.infer<typeof savedTurn>;
-export type AssistantThread = { requestId: string; budgetId: string | null; message: string; locale: "en" | "es" };
+export type AssistantThread = { requestId: string; budgetId: string | null; attachmentId?: string; message: string; locale: "en" | "es" };
 const claim = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("started"), lease: z.uuid() }),
   z.strictObject({ status: z.literal("replay"), reply }),
@@ -23,7 +23,7 @@ const history = z.discriminatedUnion("status", [
 
 const scopeArgs = (scope: BudgetScope) => ({ p_account_id: scope.accountId, p_actor_id: scope.userId });
 const requestArgs = (input: AssistantThread) => ({ p_request_id: input.requestId, p_budget_id: input.budgetId,
-  p_message: input.message, p_locale: input.locale });
+  p_message: input.message, p_locale: input.locale, p_attachment_id: input.attachmentId ?? null });
 
 export async function beginAssistantTurn(scope: BudgetScope, input: AssistantThread) {
   const { data, error } = await budgetRpcClient().rpc("begin_assistant_turn", { ...scopeArgs(scope), ...requestArgs(input) });
@@ -39,8 +39,10 @@ export async function finishAssistantTurn(scope: BudgetScope, input: AssistantTh
   return data === true;
 }
 
-export async function readAssistantTurns(scope: BudgetScope, budgetId: string | null, limit = 20) {
-  const { data, error } = await budgetRpcClient().rpc("read_assistant_turns", { ...scopeArgs(scope), p_budget_id: budgetId, p_limit: limit });
+export async function readAssistantTurns(scope: BudgetScope, budgetId: string | null, limit = 20, includeDocuments = true) {
+  const { data, error } = await budgetRpcClient().rpc("read_assistant_turns", {
+    ...scopeArgs(scope), p_budget_id: budgetId, p_limit: limit, p_include_documents: includeDocuments,
+  });
   if (error) throw error;
   return history.parse(data);
 }

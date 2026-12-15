@@ -7,8 +7,10 @@ import { useLocale } from "@/lib/locale";
 import { uid } from "@/lib/budget-types";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
 import type { AssistantSavedTurn } from "@/lib/assistant-turn-store";
+import { AttachmentPicker, AttachmentStatus, useAssistantAttachment } from "./AssistantAttachment";
 
 type Message = { requestId: string; role: "user" | "assistant"; content: string; budgetId?: string };
+type Capability = { connected: boolean; demo?: boolean; attachments?: boolean };
 const copy = {
   es: {
     title: "Asistente", close: "Plegar asistente", conversation: "Conversación", input: "Mensaje para el asistente", send: "Enviar mensaje",
@@ -20,6 +22,7 @@ const copy = {
     conflict: "El presupuesto cambió mientras trabajaba. No sobrescribí nada. Vuelve a pedir el cambio.",
     context: "No pude editar ese presupuesto. Comprueba que esté abierto y precisa el cambio.",
     noRevision: "No encontré ese estado anterior de la partida en el historial disponible.",
+    attachmentError: "No pude responder sobre el archivo. No hice cambios en el presupuesto.",
     openBudget: "Abrir presupuesto", history: "Tu historial reciente es privado y se conserva durante 30 días.",
     historyError: "No se pudo cargar el historial. Puedes plegar el chat y volver a abrirlo.", inProgress: "Ese mensaje todavía se está procesando. Espera un momento y vuelve a intentar.",
   },
@@ -33,6 +36,7 @@ const copy = {
     conflict: "The budget changed while I was working. I didn't overwrite it. Ask for the change again.",
     context: "I couldn't edit that budget. Check that it is open and clarify the change.",
     noRevision: "I couldn't find that earlier state of the item in the available history.",
+    attachmentError: "I couldn't answer about the file. I didn't change the budget.",
     openBudget: "Open budget", history: "Your recent history is private and kept for 30 days.",
     historyError: "Couldn't load your history. Minimize and reopen the chat to try again.", inProgress: "That message is still being processed. Wait a moment and retry.",
   },
@@ -55,7 +59,7 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
   const eligible = pathname === "/" || budgetId !== null;
   const key = budgetId ? `budget:${budgetId}` : "new";
   const id = useId();
-  const [capability, setCapability] = useState<{ connected: boolean; demo?: boolean } | null>(null);
+  const [capability, setCapability] = useState<Capability | null>(null);
   const [open, setOpen] = useState(false);
   const [threads, setThreads] = useState<Map<string, AssistantSavedTurn[]>>(() => new Map());
   const [historyErrorKey, setHistoryErrorKey] = useState<string | null>(null);
@@ -67,7 +71,10 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const activeRequest = useRef<AbortController | null>(null);
-  const retries = useRef(new Map<string, { message: string; locale: "en" | "es"; id: string }>());
+  const retries = useRef(new Map<string, { message: string; locale: "en" | "es"; attachmentId?: string; id: string }>());
+  const attachment = useAssistantAttachment(scope, key, Boolean(capability?.attachments && open && eligible));
+  const attachmentId = attachment.current?.status === "completed" ? attachment.current.id : undefined;
+  const attachmentPending = Boolean(attachment.current && !attachmentId);
   const history = threads.get(key);
   const draft = drafts.get(key) ?? "";
 
@@ -75,7 +82,7 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
     const controller = new AbortController();
     const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
     void fetch("/api/budget-assistant", { headers, cache: "no-store", signal: controller.signal }).then(async (response) => {
-      if (response.ok && !controller.signal.aborted) setCapability(await response.json() as { connected: boolean; demo?: boolean });
+      if (response.ok && !controller.signal.aborted) setCapability(await response.json() as Capability);
     }, () => undefined).catch(() => undefined);
     return () => { controller.abort(); activeRequest.current?.abort(); };
   }, [scope]);
@@ -127,18 +134,18 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || activeRequest.current || !capability?.connected) return;
+    if (!message || activeRequest.current || !capability?.connected || attachmentPending) return;
     const controller = new AbortController();
     const previous = retries.current.get(key);
-    const requestId = previous?.message === message && previous.locale === locale ? previous.id : uid();
-    retries.current.set(key, { message, locale, id: requestId });
+    const requestId = previous?.message === message && previous.locale === locale && previous.attachmentId === attachmentId ? previous.id : uid();
+    retries.current.set(key, { message, locale, attachmentId, id: requestId });
     activeRequest.current = controller;
     setPending({ key, content: message, requestId });
     setNotice(null);
     try {
       const response = await fetch("/api/budget-assistant", { method: "POST",
         headers: { "Content-Type": "application/json", "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId },
-        body: JSON.stringify({ requestId, message, locale, budgetId }),
+        body: JSON.stringify({ requestId, message, locale, budgetId, attachmentId }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(27_000)]),
       });
       const result = await response.json() as { status: string; message?: string; budgetId?: string; version?: number };
@@ -172,7 +179,8 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
   }
   const messageError = notice?.key === key ? notice.status : null;
   const feedback = messageError === "limited" ? t.limited : messageError === "in_progress" ? t.inProgress : messageError === "conflict" ? t.conflict :
-    messageError === "no_revision" ? t.noRevision : messageError === "context_unavailable" || messageError === "not_found" ? t.context : messageError ? t.error : null;
+    messageError === "no_revision" ? t.noRevision : messageError === "attachment_unavailable" ? t.attachmentError :
+    messageError === "context_unavailable" || messageError === "not_found" ? t.context : messageError ? t.error : null;
   return (
     <>
       {eligible && !open && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id}
@@ -203,6 +211,7 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
           {(!capability.connected || capability.demo) && <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-400" id={`${id}-preview`}>{capability.demo ? t.demo : t.preview}</p>}
           {historyErrorKey === key && <p role="status" className="mb-2 text-xs text-zinc-600 dark:text-zinc-400">{t.historyError}</p>}
           {feedback && <p role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{feedback}</p>}
+          {attachment.current && <AttachmentStatus current={attachment.current} onRetry={attachment.retry} onRemove={attachment.remove} />}
           <form onSubmit={(event) => void send(event)} className="flex items-end gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 focus-within:ring-2 focus-within:ring-zinc-500 dark:border-zinc-700 dark:bg-zinc-800/60">
             <label htmlFor={`${id}-input`} className="sr-only">{t.input}</label>
             <textarea ref={composer} id={`${id}-input`} rows={2} maxLength={2000} value={draft} placeholder={t.stub}
@@ -212,7 +221,8 @@ function AssistantSession({ scope }: { scope: BudgetScope }) {
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
               }}
               className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[1rem] outline-none placeholder:text-zinc-600 dark:placeholder:text-zinc-400" />
-            <button type="submit" disabled={!capability.connected || !draft.trim() || Boolean(pending)} aria-label={t.send} className="grid size-11 shrink-0 place-items-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">
+            {capability.attachments && <AttachmentPicker onSelect={attachment.select} disabled={Boolean(pending) || attachment.current?.status === "uploading"} />}
+            <button type="submit" disabled={!capability.connected || !draft.trim() || Boolean(pending) || attachmentPending} aria-label={t.send} className="grid size-11 shrink-0 place-items-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-5" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
             </button>
           </form>

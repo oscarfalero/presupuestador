@@ -20,6 +20,7 @@ create table account_internal.assistant_turns (
   -- Empty means the list/new-budget conversation; stored budget IDs cannot be empty.
   thread_key text not null check (char_length(thread_key) <= 255),
   fingerprint bytea not null,
+  document_turn boolean not null,
   state text not null check (state in ('running','completed','failed')),
   lease uuid,
   lease_until timestamptz,
@@ -49,7 +50,7 @@ returns boolean language sql stable set search_path = '' as $$
 $$;
 
 create function public.begin_assistant_turn(p_account_id uuid, p_actor_id uuid, p_request_id uuid, p_budget_id text,
-  p_message text, p_locale text)
+  p_message text, p_locale text, p_attachment_id uuid default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   previous account_internal.assistant_turns%rowtype;
@@ -65,7 +66,7 @@ begin
   if p_budget_id is not null and not exists (select from public.budgets b
     where b.account_id = p_account_id and b.id = p_budget_id and b.deleted_at is null)
     then return jsonb_build_object('status','not_found'); end if;
-  input_hash := sha256(convert_to(jsonb_build_array(p_budget_id, p_locale, p_message)::text, 'UTF8'));
+  input_hash := sha256(convert_to(jsonb_build_array(p_budget_id, p_locale, p_message, p_attachment_id)::text, 'UTF8'));
   perform pg_advisory_xact_lock(hashtextextended(p_account_id::text || ':' || p_actor_id::text || ':' || p_request_id::text, 71));
   select * into previous from account_internal.assistant_turns t
     where t.account_id = p_account_id and t.actor_id = p_actor_id and t.request_id = p_request_id for update;
@@ -82,9 +83,9 @@ begin
     set admitted = u.admitted + 1 where u.admitted < 6;
   if not found then return jsonb_build_object('status','limited'); end if;
 
-  insert into account_internal.assistant_turns(account_id,actor_id,request_id,thread_key,fingerprint,state,lease,lease_until,
+  insert into account_internal.assistant_turns(account_id,actor_id,request_id,thread_key,fingerprint,document_turn,state,lease,lease_until,
     started_at,usage_minute,expires_at)
-  values(p_account_id,p_actor_id,p_request_id,coalesce(p_budget_id,''),input_hash,'running',turn_lease,started + interval '60 seconds',
+  values(p_account_id,p_actor_id,p_request_id,coalesce(p_budget_id,''),input_hash,p_attachment_id is not null,'running',turn_lease,started + interval '60 seconds',
     started,bucket,started + interval '30 days')
   on conflict (account_id,actor_id,request_id) do update
     set state = 'running', lease = excluded.lease, lease_until = excluded.lease_until,
@@ -94,7 +95,7 @@ end;
 $$;
 
 create function public.finish_assistant_turn(p_account_id uuid, p_actor_id uuid, p_request_id uuid, p_lease uuid,
-  p_budget_id text, p_message text, p_locale text, p_reply jsonb)
+  p_budget_id text, p_message text, p_locale text, p_reply jsonb, p_attachment_id uuid default null)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare previous account_internal.assistant_turns%rowtype;
   finished timestamptz := clock_timestamp();
@@ -109,7 +110,7 @@ begin
     user_message = case when p_reply is not null then p_message end, reply = p_reply
   where t.account_id = p_account_id and t.actor_id = p_actor_id and t.request_id = p_request_id
     and t.state = 'running' and t.lease = p_lease and t.lease_until > finished
-    and t.fingerprint = sha256(convert_to(jsonb_build_array(p_budget_id,p_locale,p_message)::text,'UTF8'))
+    and t.fingerprint = sha256(convert_to(jsonb_build_array(p_budget_id,p_locale,p_message,p_attachment_id)::text,'UTF8'))
   returning * into previous;
   if not found then return false; end if;
   update account_internal.assistant_usage_minutes u set
@@ -121,7 +122,8 @@ begin
 end;
 $$;
 
-create function public.read_assistant_turns(p_account_id uuid, p_actor_id uuid, p_budget_id text, p_limit integer default 20)
+create function public.read_assistant_turns(p_account_id uuid, p_actor_id uuid, p_budget_id text, p_limit integer default 20,
+  p_include_documents boolean default true)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
   if not account_internal.assistant_turn_owner(p_account_id,p_actor_id) then return jsonb_build_object('status','forbidden'); end if;
@@ -133,7 +135,7 @@ begin
       order by t.completed_at, t.request_id)
     from (select request_id, user_message, reply, completed_at from account_internal.assistant_turns
       where account_id = p_account_id and actor_id = p_actor_id and thread_key = coalesce(p_budget_id,'')
-        and state = 'completed' and expires_at > now()
+        and state = 'completed' and expires_at > now() and (p_include_documents or not document_turn)
       order by completed_at desc, request_id desc limit least(greatest(coalesce(p_limit,20),1),20)) t
   ),'[]'::jsonb));
 end;
@@ -148,7 +150,7 @@ declare current_thread text;
 begin
   select thread_key into current_thread from account_internal.assistant_turns t
   where t.account_id = p_account_id and t.actor_id = p_actor_id and t.request_id = p_request_id
-    and t.state = 'running' and t.lease = p_lease for update;
+    and t.state = 'running' and not t.document_turn and t.lease = p_lease for update;
   if not found or not exists (select from account_internal.assistant_turns t where t.account_id = p_account_id
     and t.actor_id = p_actor_id and t.request_id = p_request_id and t.lease_until > clock_timestamp())
     then return jsonb_build_object('status','forbidden'); end if;
@@ -178,12 +180,12 @@ end;
 $$;
 
 revoke all on function account_internal.assistant_turn_owner(uuid,uuid) from public, anon, authenticated, service_role;
-revoke all on function public.begin_assistant_turn(uuid,uuid,uuid,text,text,text),
-  public.finish_assistant_turn(uuid,uuid,uuid,uuid,text,text,text,jsonb), public.read_assistant_turns(uuid,uuid,text,integer),
+revoke all on function public.begin_assistant_turn(uuid,uuid,uuid,text,text,text,uuid),
+  public.finish_assistant_turn(uuid,uuid,uuid,uuid,text,text,text,jsonb,uuid), public.read_assistant_turns(uuid,uuid,text,integer,boolean),
   public.write_assistant_turn_budget(uuid,uuid,uuid,uuid,text,text,bigint,jsonb),
   public.purge_expired_assistant_turns() from public, anon, authenticated, service_role;
-grant execute on function public.begin_assistant_turn(uuid,uuid,uuid,text,text,text),
-  public.finish_assistant_turn(uuid,uuid,uuid,uuid,text,text,text,jsonb), public.read_assistant_turns(uuid,uuid,text,integer),
+grant execute on function public.begin_assistant_turn(uuid,uuid,uuid,text,text,text,uuid),
+  public.finish_assistant_turn(uuid,uuid,uuid,uuid,text,text,text,jsonb,uuid), public.read_assistant_turns(uuid,uuid,text,integer,boolean),
   public.write_assistant_turn_budget(uuid,uuid,uuid,uuid,text,text,bigint,jsonb),
   public.purge_expired_assistant_turns() to service_role;
 commit;
