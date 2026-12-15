@@ -17,7 +17,7 @@ const breakdown = z.strictObject({
   notes: text,
 });
 const chapter = z.strictObject({ id: budgetIdSchema, order, title: text });
-const item = z.strictObject({
+export const budgetItemSchema = z.strictObject({
   id: budgetIdSchema, chapterId: budgetIdSchema, order, code: text.default(""),
   title: text, description: text, um: z.enum(UNITS), quantity: amount, price: amount,
   breakdown: breakdown.optional(),
@@ -25,11 +25,11 @@ const item = z.strictObject({
 // Retain opaque top-level fields on legacy documents without trusting them for authorization.
 const budget = z.looseObject({
   id: budgetIdSchema, number: text, name: text, clientName: text, address: text,
-  date: z.union([z.iso.date(), z.literal("")]), ivaPct: amount.max(100), ivaIncluded: z.boolean(),
+  date: z.union([z.iso.date(), z.literal("")]), ivaPct: amount.max(100), ivaIncluded: z.boolean(), ivaPending: z.boolean().optional(),
   intro: text, terms: text, payment: text,
   // Clients may pass a Budget, but these timestamps are owned by the database.
   createdAt: z.string().optional(), updatedAt: z.string().optional(),
-  chapters: z.array(chapter).max(5_000), items: z.array(item).max(5_000),
+  chapters: z.array(chapter).max(5_000), items: z.array(budgetItemSchema).max(5_000),
 });
 const identity = { budgetId: budgetIdSchema, operationId: z.uuid() };
 const expectedVersion = z.number().int().positive();
@@ -81,6 +81,12 @@ function normalizeDocument(input: Budget, id: string) {
     throw new InvalidBudgetMutation("Budget document is too large");
   }
   return document;
+}
+
+export function normalizeBudgetDocument(document: unknown, budgetId: string) {
+  const parsed = budget.safeParse(document);
+  if (!parsed.success) throw new InvalidBudgetMutation("Invalid budget document");
+  return normalizeDocument(parsed.data, budgetId);
 }
 
 /** Validate at runtime before opening the database transaction; no UI/store dependency. */

@@ -289,7 +289,11 @@ export const useBudgetStore = create<BudgetState>()(
       ...sampleState(),
       lastDeleted: null,
       setMeta: (patch) => {
-        updateActive(set, get, (b) => ({ ...b, ...patch }));
+        updateActive(set, get, (b) => {
+          const next = { ...b, ...patch };
+          if (patch.ivaPct !== undefined || patch.ivaIncluded !== undefined) delete next.ivaPending;
+          return next;
+        });
       },
       addChapter: (title) => {
         const id = uid();

@@ -1,7 +1,7 @@
 "use client";
 
 import { IVA_PRESETS } from "@/lib/budget-types";
-import { budgetSubtotal, budgetTotalWithIva, round2 } from "@/lib/calc";
+import { budgetSubtotal, budgetTotalWithIva, isBudgetProvisional, round2 } from "@/lib/calc";
 import { selectActiveBudget, useBudgetStore } from "@/lib/store";
 import { useLocale, useStrings } from "@/lib/locale";
 import { formatMoney } from "@/lib/format";
@@ -34,7 +34,7 @@ export function SummaryBlock() {
             {t["meta.vat"]}
             <select
               className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900 dark:[&>option]:bg-zinc-900 max-md:min-h-11"
-              value={budget.ivaIncluded ? String(budget.ivaPct) : "excluded"}
+              value={budget.ivaPending ? "pending" : budget.ivaIncluded ? String(budget.ivaPct) : "excluded"}
               onChange={(e) =>
                 e.target.value === "excluded"
                   ? setMeta({ ivaIncluded: false })
@@ -43,7 +43,9 @@ export function SummaryBlock() {
               aria-label={t["meta.vat"]}
               data-nav-id="meta:vat"
             >
+              {budget.ivaPending && <option value="pending" disabled>{t["meta.pendingVat"]}</option>}
               <option value="excluded">{t["totals.vatExcludedOption"]}</option>
+              {!budget.ivaPending && budget.ivaIncluded && !IVA_PRESETS.some((rate) => rate === budget.ivaPct) && <option value={budget.ivaPct}>{budget.ivaPct}%</option>}
               {IVA_PRESETS.map((v) => (
                 <option key={v} value={v}>
                   {v}%
@@ -52,7 +54,7 @@ export function SummaryBlock() {
             </select>
             :
           </label>
-          {budget.ivaIncluded ? (
+          {budget.ivaPending ? null : budget.ivaIncluded ? (
             <span className="tabular-nums">{formatMoney(vatAmount, locale)}</span>
           ) : (
             <span className="text-xs font-normal text-zinc-500 uppercase dark:text-zinc-400">
@@ -61,7 +63,7 @@ export function SummaryBlock() {
           )}
         </div>
         <div className="flex items-baseline justify-between gap-3 text-xl font-bold">
-          <span>{t["meta.total"]}:</span>
+          <span>{t[isBudgetProvisional(budget) ? "meta.provisionalTotal" : "meta.total"]}:</span>
           <span className="tabular-nums">{formatMoney(total, locale)}</span>
         </div>
       </div>

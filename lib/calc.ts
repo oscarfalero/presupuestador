@@ -9,6 +9,10 @@ export function isUnpriced(item: Pick<BudgetItem, "quantity" | "price">): boolea
   return item.price === 0 || item.quantity === 0;
 }
 
+export function isBudgetProvisional(budget: Pick<Budget, "ivaPending" | "items">): boolean {
+  return budget.ivaPending === true || budget.items.length === 0 || budget.items.some(isUnpriced);
+}
+
 export type DocTextKey = "intro" | "terms" | "payment";
 
 /**

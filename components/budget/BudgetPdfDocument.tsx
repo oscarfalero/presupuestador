@@ -71,7 +71,7 @@ export function BudgetPdfDocument({ budget }: { budget: Budget }) {
         <View style={pdfBase.sectionHead}>
           <Text style={pdfBase.sectionHeadText}>{t["section.chapters"].toUpperCase()}</Text>
           <Text style={pdfBase.sectionHeadText}>
-            {t["export.total"]}: {formatMoney(client.total, locale)}
+            {t[client.provisional ? "meta.provisionalTotal" : "export.total"]}: {formatMoney(client.total, locale)}
           </Text>
         </View>
         {client.chapters.map((ch) => (

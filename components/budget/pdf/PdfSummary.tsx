@@ -27,7 +27,7 @@ export function PdfSummary({ client, t, locale }: { client: ClientBudget; t: T; 
         <Text>{t["export.subtotal"]}:</Text>
         <Text>{formatMoney(client.subtotal, locale)}</Text>
       </View>
-      {client.ivaIncluded ? (
+      {client.ivaPending ? <Text style={styles.summaryExcluded}>{t["meta.pendingVat"]}</Text> : client.ivaIncluded ? (
         <View style={styles.summaryRow}>
           <Text>
             {t["meta.vat"]} {client.ivaPct}%:
@@ -36,10 +36,10 @@ export function PdfSummary({ client, t, locale }: { client: ClientBudget; t: T; 
         </View>
       ) : null}
       <View style={styles.summaryTotal}>
-        <Text>{t["export.total"]}:</Text>
+        <Text>{t[client.provisional ? "meta.provisionalTotal" : "export.total"]}:</Text>
         <Text>{formatMoney(client.total, locale)}</Text>
       </View>
-      {client.ivaIncluded ? null : (
+      {client.ivaIncluded || client.ivaPending ? null : (
         <View style={{ ...styles.summaryRow, justifyContent: "flex-end" }}>
           <Text style={styles.summaryExcluded}>{t["totals.vatExcluded"].toUpperCase()}</Text>
         </View>

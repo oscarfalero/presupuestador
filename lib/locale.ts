@@ -18,8 +18,15 @@ interface LocaleState {
 
 export const useLocaleStore = create<LocaleState>()(
   persist(
-    (set) => ({ locale: browserLocale(), setLocale: (locale) => set({ locale }) }),
-    { name: "presupuestador-locale" },
+    (set) => ({ locale: "es", setLocale: (locale) => set({ locale }) }),
+    {
+      name: "presupuestador-locale",
+      skipHydration: true,
+      merge(persisted, current) {
+        const saved = (persisted as { locale?: unknown } | undefined)?.locale;
+        return { ...current, locale: saved === "es" || saved === "en" ? saved : browserLocale() };
+      },
+    },
   ),
 );
 

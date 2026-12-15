@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSameOrigin } from "../../../lib/web-request";
 import { InvalidBudgetMutation } from "../../../lib/budget-service-domain";
 import { proposalRequest } from "../../../lib/budget-proposal-domain";
 import { listWebBudgetProposals, manageWebBudgetProposal, stageWebBudgetProposal } from "../../../lib/budget-proposals";
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin ||
+  if (!isSameOrigin(request) ||
       request.headers.get("content-type")?.split(";")[0] !== "application/json") return send({ status: "forbidden" });
   const user = uuid.safeParse(request.headers.get("x-budget-user"));
   const account = uuid.safeParse(request.headers.get("x-budget-account"));

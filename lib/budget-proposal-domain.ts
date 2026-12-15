@@ -21,10 +21,10 @@ const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("add_item"), id: budgetIdSchema, chapterId: budgetIdSchema, ...itemFields }),
   z.strictObject({ op: z.literal("update_item"), id: budgetIdSchema, fields: z.strictObject(itemFields).partial() }),
 ]);
-const operations = z.array(operation).min(1).max(100);
+export const proposalOperations = z.array(operation).min(1).max(100);
 export const proposalRequest = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("create"), operations }),
-  z.strictObject({ kind: z.literal("update"), budgetId: budgetIdSchema, baseVersion: z.number().int().positive(), operations }),
+  z.strictObject({ kind: z.literal("create"), operations: proposalOperations }),
+  z.strictObject({ kind: z.literal("update"), budgetId: budgetIdSchema, baseVersion: z.number().int().positive(), operations: proposalOperations }),
 ]);
 export type ProposalRequest = z.infer<typeof proposalRequest>;
 
@@ -47,7 +47,7 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
   const items = new Map(document.items.map((row) => [row.id, row]));
   const counts = new Map<string, number>();
   for (const item of items.values()) counts.set(item.chapterId, (counts.get(item.chapterId) ?? 0) + 1);
-  let vatPending = !before;
+  let vatPending = !before || before.ivaPending === true;
   const pendingQuantities = new Set<string>();
   const pendingPrices = new Set<string>();
 
@@ -98,6 +98,8 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
     }
   }
 
+  if (vatPending) document.ivaPending = true;
+  else delete document.ivaPending;
   const after = normalize({ ...document, chapters: [...chapters.values()], items: [...items.values()] }, budgetId);
   const warnings: { code: "vat_pending" | "quantity_pending" | "price_pending"; itemId?: string; itemLabel?: string }[] = [];
   if (vatPending) warnings.push({ code: "vat_pending" });
@@ -111,6 +113,9 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
   const detailKeys = ["number", "name", "clientName", "address", "date", "ivaPct", "ivaIncluded", "intro", "terms", "payment"] as const;
   for (const field of detailKeys) if (before ? before[field] !== after[field] : after[field] !== "") {
     changes.push({ entity: "budget", id: budgetId, field, before: before?.[field] ?? null, after: after[field] });
+  }
+  if (before && Boolean(before.ivaPending) !== Boolean(after.ivaPending)) {
+    changes.push({ entity: "budget", id: budgetId, field: "ivaPending", before: Boolean(before.ivaPending), after: Boolean(after.ivaPending) });
   }
   for (const [entity, oldRows, newRows] of [["chapter", before?.chapters ?? [], after.chapters], ["item", before?.items ?? [], after.items]] as const) {
     const old = new Map<string, Budget["chapters"][number] | Budget["items"][number]>(oldRows.map((row) => [row.id, row]));

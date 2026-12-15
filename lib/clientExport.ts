@@ -1,4 +1,4 @@
-import { budgetSubtotal, budgetTotalWithIva, chapterSubtotal, itemAmount, round2 } from "./calc";
+import { budgetSubtotal, budgetTotalWithIva, chapterSubtotal, isBudgetProvisional, itemAmount, round2 } from "./calc";
 import type { Budget } from "./budget-types";
 
 export interface ClientItemRow {
@@ -26,6 +26,8 @@ export interface ClientBudget {
   date: string;
   ivaPct: number;
   ivaIncluded: boolean;
+  ivaPending?: true;
+  provisional?: true;
   intro: string;
   terms: string;
   payment: string;
@@ -51,6 +53,8 @@ export function toClientBudget(budget: Budget): ClientBudget {
     date: budget.date,
     ivaPct: budget.ivaPct,
     ivaIncluded: budget.ivaIncluded ?? true,
+    ...(budget.ivaPending ? { ivaPending: true as const } : {}),
+    ...(isBudgetProvisional(budget) ? { provisional: true as const } : {}),
     intro: budget.intro,
     terms: budget.terms,
     payment: budget.payment,
