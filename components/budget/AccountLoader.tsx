@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useStrings } from "@/lib/locale";
+import { CloudBudgetGate } from "./CloudBudgetGate";
 import type { AccountSection } from "./AccountPage";
 
 // Same client-only rationale as the budgets list and the editor: the page
@@ -22,5 +23,5 @@ function LoadingFallback() {
 }
 
 export function AccountLoader({ section }: { section: AccountSection }) {
-  return <AccountPage section={section} />;
+  return <CloudBudgetGate><AccountPage section={section} /></CloudBudgetGate>;
 }

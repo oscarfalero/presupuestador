@@ -293,6 +293,7 @@ export interface SyncDeps {
   userId: string;
   localBudgets: BudgetDoc;
   localProfile: CompanyProfile;
+  isCurrent?: () => boolean;
   storage?: StorageLike | undefined;
   applyBudgets: (doc: BudgetDoc) => void;
   applyProfile: (profile: CompanyProfile) => void;
@@ -310,6 +311,7 @@ export async function initialSync(deps: SyncDeps): Promise<SyncDecision> {
     deps.budgets.load(deps.userId),
     deps.company.load(deps.userId),
   ]);
+  if (deps.isCurrent?.() === false) return "empty";
   const marker = readMarker(storage);
   const budgetDecision = decideInitialSync({
     cloudPresent: cloudBudgets !== null,
@@ -325,6 +327,7 @@ export async function initialSync(deps: SyncDeps): Promise<SyncDecision> {
   });
   if (budgetDecision === "pull" && cloudBudgets) deps.applyBudgets(cloudBudgets);
   if (budgetDecision === "push") await deps.budgets.save(deps.userId, deps.localBudgets);
+  if (deps.isCurrent?.() === false) return "empty";
   // Empty means "nothing of ours here": reset the stores AND drop the
   // snapshots before recording the marker, so a reload can never promote
   // a foreign cache into a push (marker == current + snapshot present).
@@ -338,6 +341,7 @@ export async function initialSync(deps: SyncDeps): Promise<SyncDecision> {
   }
   if (companyDecision === "pull" && cloudCompany) deps.applyProfile(cloudCompany);
   if (companyDecision === "push") await deps.company.save(deps.userId, deps.localProfile);
+  if (deps.isCurrent?.() === false) return "empty";
   if (companyDecision === "empty") {
     deps.clearProfile();
     try {

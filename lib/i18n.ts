@@ -178,6 +178,15 @@ const es = {
   "sync.loading": "Cargando…",
   "sync.synced": "Sincronizado",
   "sync.error": "Error al sincronizar",
+  "sync.loadError": "No se pudo cargar tu cuenta. No se hicieron cambios.",
+  "sync.retry": "Reintentar",
+  "sync.conflict": "Hay presupuestos con cambios pendientes de revisión. No se sobrescribió la versión guardada.",
+  "sync.pendingError": "No se pudieron guardar algunos cambios. Siguen pendientes en esta pestaña.",
+  "sync.storageError": "El navegador no pudo guardar los borradores para recuperar tras recargar.",
+  "sync.downloadDrafts": "Descargar borradores privados",
+  "sync.invalidDraft": "No se pudo validar la edición",
+  "sync.keepCopy": "Guardar edición como copia",
+  "sync.useSaved": "Descartar edición y cargar versión guardada",
 } as const;
 
 export type StringKey = keyof typeof es;
@@ -357,6 +366,15 @@ const en: Record<StringKey, string> = {
   "sync.loading": "Loading…",
   "sync.synced": "Synced",
   "sync.error": "Sync error",
+  "sync.loadError": "Your account could not be loaded. No changes were made.",
+  "sync.retry": "Retry",
+  "sync.conflict": "Some budget changes need review. The saved version was not overwritten.",
+  "sync.pendingError": "Some changes could not be saved. They are still pending in this tab.",
+  "sync.storageError": "The browser could not store drafts for recovery after a reload.",
+  "sync.downloadDrafts": "Download private drafts",
+  "sync.invalidDraft": "This edit could not be validated",
+  "sync.keepCopy": "Save edit as a copy",
+  "sync.useSaved": "Discard edit and load saved version",
 };
 
 export type Locale = "es" | "en";

@@ -225,7 +225,7 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-6 py-10 max-md:px-4 max-md:py-6">
+    <div data-budget-editor={budgetId} className="mx-auto w-full max-w-5xl px-6 py-10 max-md:px-4 max-md:py-6">
       <Link href="/" className="mb-4 inline-block text-sm text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100 max-md:inline-flex max-md:min-h-11 max-md:items-center">
         ← {t["budgets.title"]}
       </Link>

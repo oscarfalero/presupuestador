@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useStrings } from "@/lib/locale";
+import { CloudBudgetGate } from "./CloudBudgetGate";
 
 // The editor is fully interactive and client-state driven (zustand +
 // dnd-kit generate IDs at runtime), so it must not be server-rendered:
@@ -25,5 +26,5 @@ function LoadingFallback() {
 }
 
 export function BudgetEditorLoader({ budgetId }: { budgetId: string }) {
-  return <BudgetEditor budgetId={budgetId} />;
+  return <CloudBudgetGate><BudgetEditor budgetId={budgetId} /></CloudBudgetGate>;
 }

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "presupuestador-local",
+  "api": { "port": 54321, "schemas": ["public", "graphql_public"] },
+  "db": {
+    "port": 54322,
+    "major_version": 17,
+    "seed": { "enabled": false }
+  },
+  "auth": {
+    "site_url": "http://localhost:3000",
+    "additional_redirect_urls": ["http://localhost:3000/auth/confirm"],
+    "enable_signup": false
+  }
+}
