@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { assistantAccess, budgetAssistantTurn, chatRequest } from "@/lib/budget-assistant";
-import { isSameOrigin } from "@/lib/web-request";
+import { assistantAccess, budgetAssistantHistory, budgetAssistantTurn, chatRequest } from "../../../lib/budget-assistant";
+import { budgetIdSchema } from "../../../lib/budget-service-domain";
+import { isSameOrigin } from "../../../lib/web-request";
 
 const uuid = z.uuid();
 const codes: Record<string, number> = { forbidden: 403, invalid: 400, not_found: 404, limited: 429,
-  unconfigured: 503, unavailable: 503, context_unavailable: 409, conflict: 409, no_revision: 404 };
+  unconfigured: 503, unavailable: 503, context_unavailable: 409, conflict: 409, in_progress: 409, no_revision: 404 };
 const send = (payload: { status: string }) => Response.json(payload, { status: codes[payload.status] ?? 200,
   headers: { "Cache-Control": "private, no-store" } });
 
@@ -35,6 +36,12 @@ export async function GET(request: Request) {
   const scope = scopeFor(request);
   if (!scope) return send({ status: "forbidden" });
   try {
+    const query = new URL(request.url).searchParams;
+    if (query.get("history") === "1") {
+      const target = budgetIdSchema.nullable().safeParse(query.get("budgetId"));
+      if (!target.success) return send({ status: "invalid" });
+      return send(await budgetAssistantHistory(scope, target.data));
+    }
     const access = await assistantAccess(scope);
     if (!access) return send({ status: "forbidden" });
     const result = { status: "ok", connected: access.connected, demo: access.demo };

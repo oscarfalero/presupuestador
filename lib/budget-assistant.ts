@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { resolveAccountContext } from "./account-context";
+import { beginAssistantTurn, finishAssistantTurn, readAssistantTurns } from "./assistant-turn-store";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { prepareBudgetProposal } from "./budget-proposal-domain";
 import { assistantEdit, assistantReply, localAssistantReply, restoreBudgetItem } from "./budget-assistant-edits";
@@ -11,9 +12,9 @@ import { isBudgetProvisional } from "./calc";
 import { createAuthedServerClient } from "./supabase-server";
 import { cloudConfig } from "./supabase";
 
-const turn = z.strictObject({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(2000) });
+type Turn = { role: "user" | "assistant"; content: string };
 export const chatRequest = z.strictObject({
-  requestId: z.uuid(), message: z.string().trim().min(1).max(2000), history: z.array(turn).max(8),
+  requestId: z.uuid(), message: z.string().trim().min(1).max(2000),
   budgetId: budgetIdSchema.nullable(), locale: z.enum(["es", "en"]),
 });
 type ChatRequest = z.infer<typeof chatRequest>;
@@ -27,19 +28,6 @@ const contextDocument = z.object({
   items: z.array(z.object({ id: budgetIdSchema, chapterId: budgetIdSchema,
     title: z.string().max(2000), um: z.string(), quantity: z.number(), price: z.number() })).max(100),
 });
-
-const limits = new Map<string, { started: number; count: number }>();
-function acceptsTurn(accountId: string) {
-  const now = Date.now();
-  const previous = limits.get(accountId);
-  if (!previous || now - previous.started >= 60_000) {
-    limits.set(accountId, { started: now, count: 1 });
-    return true;
-  }
-  if (previous.count >= 6) return false;
-  previous.count++;
-  return true;
-}
 
 function isPreview() {
   const config = cloudConfig();
@@ -63,7 +51,7 @@ export async function assistantAccess(expected: BudgetScope) {
   return { account, client, connected: connected || demo, demo };
 }
 
-async function askProvider(input: ChatRequest, openBudget: z.infer<typeof contextDocument> | null, version: number | null, signal?: AbortSignal) {
+async function askProvider(input: ChatRequest, history: Turn[], openBudget: z.infer<typeof contextDocument> | null, version: number | null, signal?: AbortSignal) {
   const instructions = [
     `You are a budget editing assistant. Reply in ${input.locale === "es" ? "Spanish" : "English"}.`,
     'Return JSON {"message":"short plain text","edit":null} or select one edit conforming to the schema below.',
@@ -80,7 +68,7 @@ async function askProvider(input: ChatRequest, openBudget: z.infer<typeof contex
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY?.trim()}`, "Content-Type": "application/json" },
     body: JSON.stringify({ model: process.env.BUDGET_ASSISTANT_MODEL?.trim(), store: false, instructions,
       max_output_tokens: 3000, text: { format: { type: "json_object" } },
-      input: [...input.history, { role: "user", content: JSON.stringify({ message: input.message, openBudget, currentVersion: version }) }],
+      input: [...history, { role: "user", content: JSON.stringify({ message: input.message, openBudget, currentVersion: version }) }],
     }),
   });
   if (!response.ok) return null;
@@ -89,10 +77,27 @@ async function askProvider(input: ChatRequest, openBudget: z.infer<typeof contex
   return raw ? JSON.parse(raw) as unknown : null;
 }
 
+export async function budgetAssistantHistory(scope: BudgetScope, budgetId: string | null) {
+  if (!await assistantAccess(scope)) return { status: "forbidden" } as const;
+  return readAssistantTurns(scope, budgetId);
+}
+
 export async function budgetAssistantTurn(input: ChatRequest, scope: BudgetScope, signal?: AbortSignal) {
   const access = await assistantAccess(scope);
   if (!access) return { status: "forbidden" } as const;
   if (!access.connected) return { status: "unconfigured" } as const;
+  const admission = await beginAssistantTurn(scope, input);
+  if (admission.status === "replay") return admission.reply;
+  if (admission.status !== "started") return { status: admission.status };
+  let response: Awaited<ReturnType<typeof executeTurn>>;
+  try { response = await executeTurn(input, scope, access, admission.lease, signal); }
+  catch { response = { status: "unavailable" }; }
+  const finished = await finishAssistantTurn(scope, input, admission.lease, response.status === "ok" ? response : null);
+  return finished ? response : { status: "unavailable" } as const;
+}
+
+async function executeTurn(input: ChatRequest, scope: BudgetScope,
+  access: NonNullable<Awaited<ReturnType<typeof assistantAccess>>>, lease: string, signal?: AbortSignal) {
   const es = input.locale === "es";
   const rpcScope = { p_account_id: scope.accountId, p_actor_id: scope.userId };
   const rpc = budgetRpcClient();
@@ -107,7 +112,6 @@ export async function budgetAssistantTurn(input: ChatRequest, scope: BudgetScope
   }
   const existing = await replay();
   if (existing) return existing;
-  if (!acceptsTurn(access.account.accountId)) return { status: "limited" } as const;
 
   let saved: { id: string; version: number; document: unknown } | null = null;
   let openBudget: z.infer<typeof contextDocument> | null = null;
@@ -122,8 +126,16 @@ export async function budgetAssistantTurn(input: ChatRequest, scope: BudgetScope
     saved = data;
     openBudget = projection.data;
   }
-  const output = access.demo ? localAssistantReply(input.message, openBudget?.items ?? [], input.locale) :
-    await askProvider(input, openBudget, saved?.version ?? null, signal);
+  let output: unknown;
+  if (access.demo) output = localAssistantReply(input.message, openBudget?.items ?? [], input.locale);
+  else {
+    const prior = await readAssistantTurns(scope, input.budgetId, 4);
+    if (prior.status !== "ok") return { status: prior.status };
+    const history: Turn[] = prior.turns.flatMap((turn) => [
+      { role: "user", content: turn.message }, { role: "assistant", content: turn.reply.message.slice(0, 2000) },
+    ]);
+    output = await askProvider(input, history, openBudget, saved?.version ?? null, signal);
+  }
   const parsed = assistantReply.safeParse(output);
   if (!parsed.success) return { status: "unavailable" } as const;
   const { edit, message } = parsed.data;
@@ -143,23 +155,24 @@ export async function budgetAssistantTurn(input: ChatRequest, scope: BudgetScope
       if (data?.status !== "found") return { status: "no_revision" } as const;
       document = restoreBudgetItem(saved!.document, budgetId, edit.itemId, data.item);
       if (!document) return { status: "ok", message: es ? "La partida ya tiene esos datos. No guardé otra versión." : "The item already has those values. I didn't save another version." } as const;
-      const title = document.items.find((row) => row.id === edit.itemId)!.title;
+      const title = document.items.find((row) => row.id === edit.itemId)!.title.slice(0, 200);
       description = es ? `Restauré «${title}» desde la versión ${data.version}.` : `Restored “${title}” from version ${data.version}.`;
     } else {
       const prepared = prepareBudgetProposal(edit.kind === "create" ? edit : { ...edit, budgetId, baseVersion: saved!.version }, budgetId, saved?.document);
       document = prepared.document;
       const itemSteps = prepared.review.changes.filter((row) => row.entity === "item" && row.after && typeof row.after === "object" && "quantity" in row.after);
       const line = itemSteps.length === 1 ? itemSteps[0] : null;
-      description = edit.kind === "create" ? (es ? `Creé «${document.name}».` : `Created “${document.name}”.`) :
-        (es ? `Actualicé «${document.name}».` : `Updated “${document.name}”.`);
+      const title = document.name.slice(0, 200);
+      description = edit.kind === "create" ? (es ? `Creé «${title}».` : `Created “${title}”.`) :
+        (es ? `Actualicé «${title}».` : `Updated “${title}”.`);
       if (edit.kind === "update" && line?.before && typeof line.before === "object" && "quantity" in line.before &&
         line.after && typeof line.after === "object" && "quantity" in line.after && line.before.quantity !== line.after.quantity) {
-        description += ` ${line.after.title}: ${line.before.quantity} → ${line.after.quantity} ${line.after.um}.`;
+        description += ` ${line.after.title.slice(0, 200)}: ${line.before.quantity} → ${line.after.quantity} ${line.after.um}.`;
       }
     }
     if (signal?.aborted) return { status: "unavailable" } as const;
     const result = await writeAssistantBudget(edit.kind === "create" ? { action: "create", budgetId, document, operationId: input.requestId } :
-      { action: "update", budgetId, document, expectedVersion: saved!.version, operationId: input.requestId }, scope);
+      { action: "update", budgetId, document, expectedVersion: saved!.version, operationId: input.requestId }, scope, lease);
     if (result.status === "applied") {
       const provisional = isBudgetProvisional(document) ? (es ? " Total provisional: faltan importes o IVA." : " Provisional total: amounts or VAT are missing.") : "";
       return { status: "ok", budgetId, version: result.version,

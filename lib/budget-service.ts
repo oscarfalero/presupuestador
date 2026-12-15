@@ -30,26 +30,28 @@ export function budgetRpcClient() {
 }
 
 /** Internal entry points only; callers never supply an audit channel. */
-export function writeWebBudget(input: unknown, expected?: Scope) { return writeBudget(input, "web", expected); }
-export function writeAssistantBudget(input: unknown, expected: Scope) { return writeBudget(input, "assistant", expected); }
+export function writeWebBudget(input: unknown, expected?: Scope) { return writeBudget(input, expected); }
+export function writeAssistantBudget(input: unknown, expected: Scope, lease: string) { return writeBudget(input, expected, lease); }
 
-async function writeBudget(input: unknown, channel: "web" | "assistant", expected?: Scope): Promise<BudgetWriteResult> {
+async function writeBudget(input: unknown, expected?: Scope, lease?: string): Promise<BudgetWriteResult> {
   const context = await resolveAccountContext();
   if (!context || (expected && (expected.userId !== context.userId || expected.accountId !== context.accountId))) {
     return { status: "forbidden" };
   }
   const mutation = prepareBudgetMutation(input);
-  if (channel === "assistant" && mutation.action === "delete") return { status: "invalid" };
-  const { data, error } = await budgetRpcClient().rpc("write_budget_version", {
+  if (lease && mutation.action === "delete") return { status: "invalid" };
+  const args = {
     p_account_id: context.accountId,
     p_actor_id: context.userId,
-    p_channel: channel,
-    p_operation_id: mutation.operationId,
     p_budget_id: mutation.budgetId,
     p_action: mutation.action,
     p_expected_version: mutation.action === "create" ? null : mutation.expectedVersion,
     p_document: mutation.action === "delete" ? null : mutation.document,
-  });
+  };
+  const client = budgetRpcClient();
+  const { data, error } = lease ? await client.rpc("write_assistant_turn_budget", {
+    ...args, p_request_id: mutation.operationId, p_lease: lease,
+  }) : await client.rpc("write_budget_version", { ...args, p_channel: "web", p_operation_id: mutation.operationId });
   if (error) throw error;
   return writeResult.parse(data);
 }
