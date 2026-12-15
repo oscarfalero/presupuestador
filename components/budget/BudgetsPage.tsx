@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBudgetStore, sortBudgetIds } from "@/lib/store";
 import { budgetSubtotal, budgetTotalWithIva } from "@/lib/calc";
+import { useSyncStore } from "@/lib/sync-status";
 import { useLocale, useStrings } from "@/lib/locale";
 import { formatDate, formatMoney } from "@/lib/format";
 import { ConfirmButton, TrashIcon } from "./ConfirmButton";
@@ -17,6 +18,7 @@ export function BudgetsPage() {
   const t = useStrings();
   const locale = useLocale();
   const router = useRouter();
+  const canReviewProposals = useSyncStore((state) => state.budgetScope !== null);
 
   const create = () => {
     const id = newBudget(t["budgets.newName"]);
@@ -30,6 +32,7 @@ export function BudgetsPage() {
         <div className="flex items-center gap-2 max-md:flex-wrap">
           <SyncBadge />
           <AccountMenu />
+          {canReviewProposals && <Link href="/proposals" className="inline-flex min-h-11 items-center rounded-full border border-zinc-300 px-4 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">{t["proposals.title"]}</Link>}
           <button
             type="button"
             onClick={create}
