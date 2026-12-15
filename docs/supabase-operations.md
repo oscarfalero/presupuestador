@@ -22,6 +22,7 @@ psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_ST
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_service.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_cutover.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_realtime.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_proposals.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -93,3 +94,13 @@ Keep Realtime enabled in the local stack. Apply `0006` and cut over a fictional 
 For a reconnect rehearsal, stop only the disposable Realtime container (`docker stop supabase_realtime_presupuestador-local`), save an edit, then restart it (`docker start supabase_realtime_presupuestador-local`). The second editor should catch up without a reload. Try joining the first account's private `budget-changes:<account UUID>` topic with the second account's JWT; the join must be denied. Sign out or switch accounts and confirm the earlier account no longer updates the screen.
 
 `budget_changed` messages are private hints containing only `id` and `version`; the browser fetches authorized documents from `/api/budget-sync`. The first join and each rejoin fetch the current snapshot instead of relying on message retention. Before deployment verify that private Database Broadcast is available in the target Supabase project.
+
+## Check budget proposals (0007 / #70)
+
+Proposals are private to the account and actor that made them. They expire after 24 hours. An expired proposal cannot apply; expiry does not delete its data. Decide retention and cleanup for proposal documents and their review diffs before rollout. Keep confirmations out of assistant tools: review and confirmation are separate web requests.
+
+On an isolated versioned account, open **Proposals** from the budget list. Prepare a proposal (a new budget name and VAT, or a rename of an existing budget), review the official and proposed values, then confirm or discard it. Review a proposal from a narrow viewport and verify that another account cannot see it.
+
+To drive the same workflow by API, use the signed-in browser session to `POST /api/budget-proposals` with `action: "stage"` and a `proposal` containing `kind: "create"` or `kind: "update"` and `operations`. Updates also require `budgetId` and `baseVersion`. Mutations require the same-origin JSON request and `X-Budget-User` / `X-Budget-Account` headers from the current `/api/budget-sync` response. Use `GET /api/budget-proposals?id=<proposal UUID>` to review the saved diff, warnings and totals. No official budget is written during this step.
+
+Send `action: "confirm"` with only the `proposalId` to apply the reviewed draft, or `action: "discard"` to close it without writing. Verify that repeating confirmation returns the same receipt and that a change to the official version requires a fresh review. Warnings for unquoted lines or pending VAT make totals provisional and block confirmation. The SQL check also covers cross-account access and rollback of an uncommitted confirmation.

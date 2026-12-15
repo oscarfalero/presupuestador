@@ -18,7 +18,7 @@ export function CloudSync() {
   useEffect(() => {
     const client = getBrowserClient();
     if (!client) return;
-    const { setBudgetReady, setStatus } = useSyncStore.getState();
+    const { setBudgetReady, setBudgetScope, setStatus } = useSyncStore.getState();
     let generation = 0;
     let activeUser: string | null = null;
     let stopped = false;
@@ -29,12 +29,14 @@ export function CloudSync() {
       const marker = ++generation;
       const isCurrent = () => !stopped && marker === generation;
       setBudgetReady(false);
+      setBudgetScope(null);
       setSelection(null);
       if (!userId) return;
       setStatus("loading");
       void fetchBudgetPage().then((page) => {
         if (!isCurrent()) return;
         if (page.userId !== userId) throw new Error("Account changed while loading");
+        if (page.mode === "versioned") setBudgetScope({ userId: page.userId, accountId: page.accountId });
         setSelection({ page, isCurrent });
       }).catch(() => { if (isCurrent()) setStatus("error"); });
     }
@@ -46,6 +48,7 @@ export function CloudSync() {
     return () => {
       stopped = true;
       setBudgetReady(false);
+      setBudgetScope(null);
       subscription.unsubscribe();
     };
   }, []);
