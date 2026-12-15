@@ -79,6 +79,8 @@ export interface Budget {
   /** Global VAT %, editable. Presets: 10 | 21. */
   ivaPct: number;
   ivaIncluded: boolean;
+  /** The assistant saved the budget before a VAT rate was known. */
+  ivaPending?: boolean;
   /** Free-text document sections (optional, hidden when empty). */
   intro: string;
   terms: string;

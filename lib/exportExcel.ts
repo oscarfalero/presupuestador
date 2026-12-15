@@ -113,12 +113,14 @@ export async function exportClientBudgetToExcel(
   const summaryTitle = ws.addRow({ title: t["section.summary"].toUpperCase() });
   summaryTitle.font = { bold: true, size: 12 };
   ws.addRow({ title: t["export.subtotal"], amount: client.subtotal });
-  if (client.ivaIncluded) {
+  if (client.ivaPending) ws.addRow({ title: t["meta.pendingVat"] });
+  else if (client.ivaIncluded) {
     ws.addRow({ title: fmt(t["export.vat"], { n: client.ivaPct }), amount: client.vatAmount });
   }
-  const totalTitle = client.ivaIncluded
-    ? t["export.total"]
-    : `${t["export.total"]} (${t["totals.vatExcluded"].toUpperCase()})`;
+  const totalLabel = t[client.provisional ? "meta.provisionalTotal" : "export.total"];
+  const totalTitle = client.ivaIncluded || client.ivaPending
+    ? totalLabel
+    : `${totalLabel} (${t["totals.vatExcluded"].toUpperCase()})`;
   const totalRow = ws.addRow({ title: totalTitle, amount: client.total });
   totalRow.font = { bold: true, size: 14 };
 

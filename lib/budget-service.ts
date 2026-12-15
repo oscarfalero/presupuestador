@@ -18,24 +18,32 @@ const writeResult = z.discriminatedUnion("status", [
 
 export type BudgetWriteResult = z.infer<typeof writeResult>;
 
-/** Internal server entry point for web writes. Not a route or a Server Action. */
-export async function writeWebBudget(input: unknown, expected?: { userId: string; accountId: string }): Promise<BudgetWriteResult> {
+type Scope = { userId: string; accountId: string };
+
+export function budgetRpcClient() {
+  const config = cloudConfig();
+  const secret = process.env.SUPABASE_BUDGET_SECRET_KEY;
+  if (!config || !secret) throw new Error("Versioned budget writes are not configured");
+  return createClient(config.url, secret, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+}
+
+/** Internal entry points only; callers never supply an audit channel. */
+export function writeWebBudget(input: unknown, expected?: Scope) { return writeBudget(input, "web", expected); }
+export function writeAssistantBudget(input: unknown, expected: Scope) { return writeBudget(input, "assistant", expected); }
+
+async function writeBudget(input: unknown, channel: "web" | "assistant", expected?: Scope): Promise<BudgetWriteResult> {
   const context = await resolveAccountContext();
   if (!context || (expected && (expected.userId !== context.userId || expected.accountId !== context.accountId))) {
     return { status: "forbidden" };
   }
   const mutation = prepareBudgetMutation(input);
-  const config = cloudConfig();
-  const secret = process.env.SUPABASE_BUDGET_SECRET_KEY;
-  if (!config || !secret) throw new Error("Versioned budget writes are not configured");
-  // Deliberately separate from the cookie/session client. Never use this for reads.
-  const writer = createClient(config.url, secret, {
-    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
-  });
-  const { data, error } = await writer.rpc("write_budget_version", {
+  if (channel === "assistant" && mutation.action === "delete") return { status: "invalid" };
+  const { data, error } = await budgetRpcClient().rpc("write_budget_version", {
     p_account_id: context.accountId,
     p_actor_id: context.userId,
-    p_channel: "web",
+    p_channel: channel,
     p_operation_id: mutation.operationId,
     p_budget_id: mutation.budgetId,
     p_action: mutation.action,

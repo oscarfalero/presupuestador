@@ -16,7 +16,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { selectActiveBudget, useBudgetStore } from "@/lib/store";
-import { budgetSubtotal, budgetTotalWithIva } from "@/lib/calc";
+import { budgetSubtotal, budgetTotalWithIva, isBudgetProvisional } from "@/lib/calc";
 import { exportBudgetToExcel, slugify } from "@/lib/exportExcel";
 import { ChapterBlock } from "./ChapterBlock";
 import { EditorHeader } from "./EditorHeader";
@@ -245,7 +245,7 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
       <h2 className="mt-8 mb-2 flex items-baseline justify-between gap-3 text-sm font-semibold tracking-wide text-zinc-500 uppercase dark:text-zinc-400 max-md:flex-wrap">
         <span>{t["section.chapters"]}</span>
         <span className="pr-2 text-base normal-case tabular-nums text-zinc-900 dark:text-zinc-100">
-          {t["meta.total"]} {formatMoney(chaptersTotal, locale)}
+          {t[isBudgetProvisional(budget) ? "meta.provisionalTotal" : "meta.total"]} {formatMoney(chaptersTotal, locale)}
         </span>
       </h2>
 

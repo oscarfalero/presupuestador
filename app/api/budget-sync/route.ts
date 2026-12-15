@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSameOrigin } from "../../../lib/web-request";
 import { InvalidBudgetMutation } from "../../../lib/budget-service-domain";
 import { writeWebBudget } from "../../../lib/budget-service";
 import { createAuthedServerClient } from "../../../lib/supabase-server";
@@ -66,7 +67,7 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 export async function POST(request: Request) {
-  if (request.headers.get("origin") !== new URL(request.url).origin ||
+  if (!isSameOrigin(request) ||
     request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return send({ status: "forbidden" }, 403);
   }

@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { LocaleHydrator } from "@/components/LocaleHydrator";
 import { CloudSync } from "@/components/budget/CloudSync";
+import { BudgetAssistant } from "@/components/budget/BudgetAssistant";
+import { hasAssistantPilot } from "@/lib/budget-assistant";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -22,14 +25,17 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="es"
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      {/* Extensions can add attributes directly to body before React hydrates. */}
+      <body className="min-h-full flex flex-col" suppressHydrationWarning>
         <ThemeProvider>
+          <LocaleHydrator />
           <CloudSync />
           {children}
+          {hasAssistantPilot() && <BudgetAssistant />}
         </ThemeProvider>
       </body>
     </html>

@@ -343,7 +343,9 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
           else pending.delete(id);
         }
         if (changed) { persist(); schedule(); }
-      }), useCompanyStore.subscribe(() => schedule()));
+      }), useCompanyStore.subscribe(() => schedule()), useSyncStore.subscribe(({ savedHint }, previous) => {
+        if (savedHint && savedHint !== previous.savedHint && savedHint.userId === initial.userId && savedHint.accountId === initial.accountId) receiveHint(savedHint);
+      }));
       actions.current = { retry: () => { void flush(); }, recover: (id, copy, suffix) => { void recover(id, copy, suffix); }, download };
       window.addEventListener("online", requestCatchUp);
       document.addEventListener("visibilitychange", onVisible);

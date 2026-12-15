@@ -23,6 +23,7 @@ psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_ST
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_cutover.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_realtime.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_proposals.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_assistant_history.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
@@ -95,7 +96,9 @@ For a reconnect rehearsal, stop only the disposable Realtime container (`docker 
 
 `budget_changed` messages are private hints containing only `id` and `version`; the browser fetches authorized documents from `/api/budget-sync`. The first join and each rejoin fetch the current snapshot instead of relying on message retention. Before deployment verify that private Database Broadcast is available in the target Supabase project.
 
-## Check budget proposals (0007 / #70)
+## Check legacy budget proposals (0007 / #70)
+
+This path remains available to review older proposals at `/proposals`, but is not part of the chat workflow. For direct writes and item recovery after `0008`, see the [assistant pilot](assistant-pilot.md).
 
 Proposals are private to the account and actor that made them. They expire after 24 hours. An expired proposal cannot apply; expiry does not delete its data. Decide retention and cleanup for proposal documents and their review diffs before rollout. Keep confirmations out of assistant tools: review and confirmation are separate web requests.
 
