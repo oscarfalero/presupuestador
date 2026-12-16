@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { budgetIdSchema, InvalidBudgetMutation, prepareBudgetMutation } from "./budget-service-domain";
 import { createBudget, type Budget, UNITS } from "./budget-types";
-import { budgetSubtotal, budgetTotalWithIva, round2 } from "./calc";
+import { breakdownTotal, budgetSubtotal, budgetTotalWithIva, round2 } from "./calc";
 
 const text = z.string().max(2_000);
 const title = text.trim().min(1);
@@ -28,6 +28,27 @@ export const proposalRequest = z.discriminatedUnion("kind", [
 ]);
 export type ProposalRequest = z.infer<typeof proposalRequest>;
 
+const sourceUrl = z.url({ protocol: /^https?$/ }).max(2_000).refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+});
+const setItemBreakdown = z.strictObject({
+  op: z.literal("set_item_breakdown"), id: budgetIdSchema,
+  priceStatus: z.enum(["calculated", "pending"]).optional(),
+  // Older managed sessions may still emit this field. It no longer controls the price.
+  applyToPrice: z.boolean().optional(),
+  breakdown: z.strictObject({
+    materials: z.array(z.strictObject({ id: budgetIdSchema, description: title, quantity: amount, price: amount,
+      sourceLabel: title, sourceUrl: sourceUrl.optional() })).max(40),
+    labor: z.strictObject({ hours: amount, ratePerHour: amount }), otherCost: amount, notes: title,
+  }),
+});
+// Only the managed assistant accepts this operation; historical proposal inputs are unchanged.
+export const managedProposalOperations = z.array(z.union([operation, setItemBreakdown])).min(1).max(100);
+type ManagedProposalRequest = Omit<Extract<ProposalRequest, { kind: "create" }>, "operations"> & { operations: z.infer<typeof managedProposalOperations> } |
+  Omit<Extract<ProposalRequest, { kind: "update" }>, "operations"> & { operations: z.infer<typeof managedProposalOperations> };
+
 function normalize(document: unknown, budgetId: string) {
   const mutation = prepareBudgetMutation({ action: "create", document, budgetId, operationId: crypto.randomUUID() });
   if (mutation.action !== "create") throw new InvalidBudgetMutation("Invalid proposal document");
@@ -40,7 +61,7 @@ function totals(document: Budget) {
 }
 
 /** Prepare an immutable proposal from trusted saved data; never take a full replacement document from callers. */
-export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, saved?: unknown) {
+export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: string, saved?: unknown) {
   const before = input.kind === "update" ? normalize(saved, budgetId) : null;
   const document = before ? { ...before } : createBudget({ id: budgetId, ivaPct: 0 });
   const chapters = new Map(document.chapters.map((row) => [row.id, row]));
@@ -50,6 +71,7 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
   let vatPending = !before || before.ivaPending === true;
   const pendingQuantities = new Set<string>();
   const pendingPrices = new Set<string>();
+  const breakdownPrices = new Map<string, number | null>();
 
   for (const operation of input.operations) {
     switch (operation.op) {
@@ -82,6 +104,13 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
         if (price === null) pendingPrices.add(id);
         break;
       }
+      case "set_item_breakdown": {
+        const item = items.get(operation.id);
+        if (!item) throw new InvalidBudgetMutation("Unknown item ID");
+        items.set(item.id, { ...item, breakdown: operation.breakdown });
+        breakdownPrices.set(item.id, operation.priceStatus === "pending" ? null : breakdownTotal(operation.breakdown));
+        break;
+      }
       case "update_item": {
         const item = items.get(operation.id);
         if (!item) throw new InvalidBudgetMutation("Unknown item ID");
@@ -95,6 +124,18 @@ export function prepareBudgetProposal(input: ProposalRequest, budgetId: string, 
         items.set(item.id, { ...item, ...fields, quantity: quantity === undefined ? item.quantity : quantity ?? 0,
           price: price === undefined ? item.price : price ?? 0 });
       }
+    }
+  }
+
+  // Resolve unit prices after all operations: an agent price field must not override its breakdown.
+  for (const [id, price] of breakdownPrices) {
+    const item = items.get(id)!;
+    if (price === null) {
+      if (item.price > 0) throw new InvalidBudgetMutation("Incomplete breakdown cannot replace a confirmed price");
+      pendingPrices.add(id);
+    } else {
+      items.set(id, { ...item, price });
+      if (price > 0) pendingPrices.delete(id);
     }
   }
 
