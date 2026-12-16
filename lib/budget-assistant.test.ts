@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", provider);
   vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", scope.accountId);
   vi.stubEnv("BUDGET_ASSISTANT_MODEL", "test-model");
+  vi.stubEnv("BUDGET_ASSISTANT_REASONING_EFFORT", undefined);
   vi.stubEnv("OPENAI_API_KEY", "fake-unit-test-key");
   mocks.context.mockResolvedValue(actor);
   mocks.rpc.mockResolvedValue({ data: null });
@@ -74,7 +75,18 @@ describe("web assistant pilot boundary", () => {
     expect(body).toContain("Paredes");
     expect(body).not.toContain("Private customer");
     expect(body).not.toContain("Private address");
-    expect(JSON.parse(body).store).toBe(false);
+    expect(JSON.parse(body)).toMatchObject({ store: false, text: { format: { type: "json_object" } },
+      input: expect.arrayContaining([expect.objectContaining({ role: "developer", content: expect.stringContaining("JSON") })]),
+    });
+    expect(JSON.parse(body)).not.toHaveProperty("reasoning");
+  });
+
+  it("passes the configured reasoning effort through to Responses", async () => {
+    vi.stubEnv("BUDGET_ASSISTANT_MODEL", "gpt-6.1-terra");
+    vi.stubEnv("BUDGET_ASSISTANT_REASONING_EFFORT", "high");
+    reply({ message: "¿Qué cantidad quieres?", edit: null });
+    expect(await budgetAssistantTurn(input, scope)).toMatchObject({ status: "ok" });
+    expect(JSON.parse(provider.mock.calls[0][1].body)).toMatchObject({ model: "gpt-6.1-terra", reasoning: { effort: "high" } });
   });
 
   it("restores only the requested item and honors a concurrent version conflict", async () => {
@@ -135,7 +147,9 @@ describe("web assistant pilot boundary", () => {
     reply({ message: "Done", edit: { kind: "create", operations: [{ op: "set_details", fields: { name: "Unexpected" } }] } });
     expect(await budgetAssistantTurn({ ...input, attachmentId }, scope)).toEqual({ status: "attachment_unavailable" });
     expect(mocks.attachment).toHaveBeenCalledWith(scope, attachmentId, true);
-    expect(provider.mock.calls[0][1].body).toContain("PDF p. 2");
+    const body = provider.mock.calls[0][1].body;
+    expect(body).toContain("PDF p. 2");
+    expect(JSON.parse(body).input[0]).toMatchObject({ role: "developer", content: expect.stringContaining("JSON") });
     expect(mocks.write).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
