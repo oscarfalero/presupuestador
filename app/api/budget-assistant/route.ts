@@ -2,6 +2,7 @@ import { z } from "zod";
 import { assistantAccess, budgetAssistantHistory, budgetAssistantTurn, chatRequest } from "../../../lib/budget-assistant";
 import { budgetIdSchema } from "../../../lib/budget-service-domain";
 import { isSameOrigin } from "../../../lib/web-request";
+import { managedChatEnabled } from "../../../lib/managed-chat";
 
 const uuid = z.uuid();
 const codes: Record<string, number> = { forbidden: 403, invalid: 400, not_found: 404, limited: 429,
@@ -50,6 +51,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (managedChatEnabled()) return new Response(null, { status: 410, headers: { "Cache-Control": "private, no-store" } });
   const scope = scopeFor(request);
   if (!scope || !isSameOrigin(request) || request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return send({ status: "forbidden" });
