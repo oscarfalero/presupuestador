@@ -22,6 +22,11 @@ const copy = {
   en: { assistant: "Assistant", close: "Minimize assistant", fresh: "New chat", recent: "Recent conversations", current: "New conversation", input: "Message to the assistant", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
 };
 
+const scopeCopy = {
+  es: "Puedo ayudarte a preparar o revisar presupuestos, pero no a escribir ni ejecutar programas para ti.",
+  en: "I can help prepare or review budgets, but I cannot write or run programs for you.",
+};
+
 const revisionConflictCopy = {
   es: "El encargo cambió antes de recibir el mensaje. Revísalo y vuelve a enviarlo si procede.",
   en: "The job changed before receiving this message. Check it and send again if needed.",
@@ -83,19 +88,15 @@ function Session({ scope }: { scope: BudgetScope }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [sending, setSending] = useState<Partial<Record<string, Turn>>>({});
-  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict">>>({});
+  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope">>>({});
   const [offlineChat, setOfflineChat] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const [streamText, setStreamText] = useState<{ key: string; parts: Record<string, string> } | null>(null);
   const draft = selected ? drafts[selected] ?? blank : blank;
   const turns = selected ? threads[selected] ?? [] : [];
   const submitted = selected ? sending[selected] : undefined;
   const pending = turns.find((turn) => turn.state === "pending");
-  const pendingId = pending?.revising ? undefined : pending?.id;
   const working = Boolean(submitted || pending);
   const replaceTurnId = !submitted && pending?.canRevise && !draft.files.length ? pending.id : undefined;
-  const live = pendingId && streamText?.key === pendingId ? Object.values(streamText.parts)
-    .filter((text) => text.trim() && !/^[{`]/.test(text.trimStart())).join("\n") : "";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,39 +140,6 @@ function Session({ scope }: { scope: BudgetScope }) {
     void read();
     return () => { controller.abort(); clearTimeout(next); };
   }, [selected, open, eligible, scope, revision]);
-
-  useEffect(() => {
-    if (!open || !eligible || !selected || !pendingId) return;
-    const controller = new AbortController();
-    const key = pendingId;
-    const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
-    async function stream() {
-      try {
-        const response = await fetch(`${endpoint}?chat=${selected}&stream=${key}`, { headers, signal: controller.signal });
-        if (!response.ok || !response.body) return;
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-        let partial = "";
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done || controller.signal.aborted) return;
-            const lines = (partial + value).split("\n");
-            partial = lines.pop() ?? "";
-            if (partial.length > 200_000) return;
-            if (!lines.length) continue;
-            const updates = lines.map((line) => JSON.parse(line) as { part: string; text: string; delta: boolean });
-            setStreamText((prior) => {
-              const parts = prior?.key === key ? { ...prior.parts } : {};
-              for (const update of updates) parts[update.part] = update.delta ? (parts[update.part] ?? "") + update.text : update.text;
-              return { key, parts };
-            });
-          }
-        } finally { await reader.cancel().catch(() => undefined); }
-      } catch { /* The independent poll still reads the persisted answer. */ }
-    }
-    void stream();
-    return () => controller.abort();
-  }, [selected, open, eligible, pendingId, scope]);
 
   useEffect(() => { if (!eligible && dialog.current?.open) dialog.current.close(); }, [eligible]);
   const lastTurn = turns.at(-1);
@@ -231,7 +199,7 @@ function Session({ scope }: { scope: BudgetScope }) {
         headers: { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId } });
       if (!response.ok) {
         const { status } = await response.json() as { status?: string };
-        const issue = status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
+        const issue = status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
           status === "limited" || status === "busy" ? "limit" : "error";
         setNotices((value) => ({ ...value, [chat]: issue }));
         setDrafts((value) => value[chat] === blank ? { ...value, [chat]: draft } : value);
@@ -301,14 +269,13 @@ function Session({ scope }: { scope: BudgetScope }) {
           </div>}
         </div>;
         })}
-        {live && <p className="whitespace-pre-wrap text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-300">{live}</p>}
       </div>
       <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-700">
         <div role="status">
           {working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300"><span aria-hidden="true" className="size-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" />{t.working}</p>}
           {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
         </div>
-        {(notice || offlineChat === selected) && <p role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
         <form onSubmit={(event) => void send(event)} className="space-y-2">
           {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`}>
             <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
@@ -321,7 +288,11 @@ function Session({ scope }: { scope: BudgetScope }) {
             </label>
             <label className="sr-only" htmlFor={`${id}-input`}>{t.input}</label>
             <textarea id={`${id}-input`} ref={composer} value={draft.message} rows={2} maxLength={2000} placeholder={t.input}
-              onChange={(event) => updateDraft({ message: event.target.value })} onKeyDown={(event) => {
+              aria-invalid={notice === "outside_scope"} aria-describedby={notice === "outside_scope" ? `${id}-notice` : undefined}
+              onChange={(event) => {
+                updateDraft({ message: event.target.value });
+                if (notice === "outside_scope" && selected) setNotices((value) => ({ ...value, [selected]: undefined }));
+              }} onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
               }} className="min-w-0 flex-1 resize-none rounded-md bg-transparent p-2 text-base" />

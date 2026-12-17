@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { isAssistantAccountInvited } from "./assistant-admission";
 import { budgetRpcClient } from "./budget-service";
 import { readManagedChat } from "./managed-chat";
 
@@ -13,8 +14,16 @@ export async function recoverManagedChats() {
   const jobs = claims.parse(data);
   const results = await Promise.all(jobs.map(async (job) => {
     let state: "checked" | "deferred" = "checked";
-    try { await readManagedChat({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId); }
-    catch { state = "deferred"; }
+    try {
+      if (isAssistantAccountInvited(job.accountId)) {
+        await readManagedChat({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId);
+      } else {
+        // A still-valid database membership does not override pilot revocation.
+        const revoked = await rpc.rpc("fail_managed_agent_turn", { p_account_id: job.accountId, p_actor_id: job.userId,
+          p_chat_id: job.chatId, p_turn_id: job.turnId, p_provider_turn: null, p_failure_code: "cancelled" });
+        if (revoked.error) throw revoked.error;
+      }
+    } catch { state = "deferred"; }
     const { error: releaseError } = await rpc.rpc("release_managed_agent_recovery", { p_account_id: job.accountId,
       p_actor_id: job.userId, p_turn_id: job.turnId, p_token: job.token, p_delay_seconds: state === "deferred" ? 30 : 10 });
     // If release fails, the persisted lease makes the job eligible after its expiry.

@@ -1,10 +1,10 @@
 import { after } from "next/server";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { agentEvents } from "../../../lib/managed-agent-events.mjs";
 import { AttachmentInputError } from "../../../lib/attachment-file";
 import { managedChatFiles, managedMaxTotalBytes } from "../../../lib/managed-chat-files";
-import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat, streamManagedChat } from "../../../lib/managed-chat";
+import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat } from "../../../lib/managed-chat";
+import { isExplicitCodeRequest } from "../../../lib/managed-chat-scope";
 import { isSameOrigin } from "../../../lib/web-request";
 
 export const maxDuration = 180;
@@ -12,9 +12,6 @@ export const maxDuration = 180;
 const uuid = z.uuid();
 const headers = { "Cache-Control": "private, no-store" };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
-const publicEvent = z.object({ type: z.string(), item_id: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/).optional(),
-  content_index: z.number().int().nonnegative().optional(), delta: z.string().optional(), text: z.string().optional(),
-  subagent_id: z.string().nullish(), turn: z.object({ subagent_id: z.string().nullish() }).optional() });
 
 async function authorized(request: Request) {
   const user = uuid.safeParse(request.headers.get("x-budget-user"));
@@ -24,37 +21,6 @@ async function authorized(request: Request) {
   return await managedChatAccess(scope) ? scope : null;
 }
 
-function streamText(upstream: ReadableStream<Uint8Array>, abort: AbortController) {
-  const source = agentEvents(upstream);
-  const encoder = new TextEncoder();
-  let length = 0;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        for (;;) {
-          const next = await source.next();
-          if (next.done) break;
-          const event = publicEvent.safeParse(next.value).data;
-          if (!event) continue;
-          if (event.turn?.subagent_id == null && ["agent.session.turn.completed", "agent.session.turn.failed", "agent.session.turn.cancelled",
-            "agent.session.failed", "agent.session.environment.failed", "error"].includes(event.type)) break;
-          if (event.subagent_id != null || !event.item_id || event.content_index === undefined) continue;
-          const delta = event.type === "agent.session.turn.output_text.delta";
-          const text = delta ? event.delta : event.type === "agent.session.turn.output_text.done" ? event.text : undefined;
-          if (!text) continue;
-          length += text.length;
-          if (length > 50_000) break;
-          controller.enqueue(encoder.encode(`${JSON.stringify({ part: `${event.item_id}:${event.content_index}`, delta, text })}\n`));
-          return;
-        }
-      } catch { /* The independent chat reader reconciles terminal state. */ }
-      await source.return(undefined).catch(() => undefined);
-      controller.close();
-    },
-    cancel() { abort.abort(); void source.return(undefined).catch(() => undefined); },
-  });
-}
-
 export async function GET(request: Request) {
   if (!managedChatEnabled()) return json({ status: "disabled" }, 404);
   try {
@@ -62,17 +28,12 @@ export async function GET(request: Request) {
     if (!scope) return json({ status: "forbidden" }, 403);
     const query = new URL(request.url).searchParams;
     const chat = query.get("chat");
-    const stream = query.get("stream");
-    if (chat === null && stream === null) return json({ chats: await listManagedChats(scope) });
-    if (!chat || !uuid.safeParse(chat).success || (stream !== null && !uuid.safeParse(stream).success)) return json({ status: "invalid" }, 400);
-    if (!stream) {
-      const turns = await readManagedChat(scope, chat);
-      return turns ? json({ turns }) : json({ status: "not_found" }, 404);
-    }
-    const abort = new AbortController();
-    const response = await streamManagedChat(scope, chat, stream, AbortSignal.any([request.signal, abort.signal]));
-    if (!response?.body) return json({ status: "not_found" }, 404);
-    return new Response(streamText(response.body, abort), { headers: { ...headers, "Content-Type": "application/x-ndjson; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+    // A cached client may still ask for deltas. Never proxy unvalidated provider text.
+    if (query.has("stream")) return json({ status: "stream_unavailable" }, 410);
+    if (chat === null) return json({ chats: await listManagedChats(scope) });
+    if (!uuid.safeParse(chat).success) return json({ status: "invalid" }, 400);
+    const turns = await readManagedChat(scope, chat);
+    return turns ? json({ turns }) : json({ status: "not_found" }, 404);
   } catch { return json({ status: "unavailable" }, 503); }
 }
 
@@ -96,6 +57,7 @@ export async function POST(request: Request) {
       locale: form.get("locale"), budgetId: form.get("budgetId") || null, replaceTurnId: form.get("replaceTurnId") ?? undefined });
     const attachments = form.getAll("files");
     if (!parsed.success || (parsed.data.replaceTurnId && attachments.length) || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
+    if (isExplicitCodeRequest(parsed.data.message)) return json({ status: "outside_scope" }, 422);
     const files = await managedChatFiles(attachments as File[], parsed.data.turnId);
     const status = await startManagedChat(scope, parsed.data, files);
     // A configured recovery worker replaces this best-effort fallback.

@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("fetch", provider);
   vi.stubEnv("OPENAI_API_KEY", "fake-unit-test-key");
+  vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", scope.accountId);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -41,6 +42,15 @@ function mockTurn(extra: Record<string, unknown> = {}) {
 }
 
 describe("durable reconciliation", () => {
+  it("fails a job removed from the invitation list without reading chat or calling the provider", async () => {
+    mockTurn();
+    vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", "");
+    await expect(recoverManagedChats()).resolves.toEqual({ claimed: 1, deferred: 0 });
+    expect(rpc).toHaveBeenCalledWith("fail_managed_agent_turn", expect.objectContaining({ p_failure_code: "cancelled", p_turn_id: turn }));
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("read_managed_agent_chat");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+    expect(provider).not.toHaveBeenCalled();
+  });
   it("persists a clear model failure without reading drafts or writing a quote", async () => {
     mockTurn();
     provider.mockResolvedValue(Response.json({ data: [{ id: "current", status: "failed", error: { message: "do not persist provider text" } }] }));
@@ -76,6 +86,19 @@ describe("durable reconciliation", () => {
         content: [{ type: "output_text", text: '{"edit":' }] }] }));
     expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "incomplete", reply: null });
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+  });
+
+  it("replaces a code artifact and withholds an otherwise well-formed navigation or edit", async () => {
+    mockTurn();
+    const answer = { message: "Here is the program: print('SCOPE-CHECK-OK')", edit: { kind: "open_budget", name: "Demo" } };
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "final_answer", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(answer) }] }] }));
+    const result = await readManagedChat(scope, chat);
+    expect(result?.[0].reply?.message).toContain("no a escribir ni ejecutar programas");
+    expect(JSON.stringify(result)).not.toContain("SCOPE-CHECK-OK");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_budget_navigation");
+    expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
   });
 
   it("discards final text from before the steering input and saves only a matching revision", async () => {
