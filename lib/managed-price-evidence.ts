@@ -7,6 +7,7 @@ export const publicPriceProducts = {
 } as const;
 export const publicPriceKey = z.enum(["shower_fixed_90", "white_paint_10l", "tile_adhesive_25kg"]);
 export const publicPriceDomains = ["tienda.bigmatcordoba.es", "tevisa.es", "bigmatlillo.com", "leroymerlin.es", "bauhaus.es"];
+export const fixedShowerSupplierUrl = "https://www.mengual.com/mampara-de-bano-fija-transparente";
 const publicPriceHosts = new Set(publicPriceDomains.flatMap((domain) => domain === "tienda.bigmatcordoba.es" ? [domain] : [domain, `www.${domain}`]));
 const products = z.strictObject({ title: z.string().trim().min(1).max(200), url: z.string().max(2000), price: z.number().positive().max(1_000_000),
   currency: z.literal("EUR"), vat: z.enum(["excluded", "included", "unknown"]), packageLabel: z.string().trim().min(1).max(80),
@@ -87,6 +88,25 @@ export function pageShowsNetPrice(html: string, price: number) {
   const money = `(?:${amount}\\s*(?:€|EUR\\b)|(?:€|\\bEUR)\\s*${amount})`;
   const adjacent = new RegExp(`(${money})\\s*[(:-]?\\s*${noTax}\\b|${noTax}\\b\\s*[:(-]?\\s*(${money})`, "gi");
   return [...text.matchAll(adjacent)].some((match) => quoteSupportsAmount(match[1] ?? match[2], price));
+}
+
+// This product page has one row per variant. Do not mix the width and tax columns of different rows.
+export function observedFixedShowerPrices(html: string, now = new Date()): PublicPriceEvidence[] {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|del)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+  const text = (value: string) => value.replace(/<[^>]*>/g, " ").replace(/&(?:nbsp|#160|#xA0);/gi, " ").replace(/&(?:euro|#8364|#x20ac);/gi, "€").replace(/\s+/g, " ").trim();
+  const candidates: PublicPriceEvidence[] = [];
+  for (const [, body] of clean.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)) {
+    const cells = new Map([...body.matchAll(/<td\b[^>]*\bdata-th="([^"]+)"[^>]*>([\s\S]*?)<\/td\s*>/gi)].map(([, heading, content]) => [heading, text(content)]));
+    const sku = cells.get("SKU") ?? "";
+    const finish = cells.get("Acabado Perfil mampara") ?? "";
+    const net = /^(\d+),(\d{2})\s*€$/.exec(cells.get("PVP sin iva") ?? "");
+    if (!/^\d{5,12}$/.test(sku) || !/^[\p{L} -]{1,45}$/u.test(finish) || !net || cells.get("Ancho mampara") !== "90" || cells.get("Acabado Cristal mampara") !== "Transparente") continue;
+    const price = Number(`${net[1]}.${net[2]}`);
+    if (price > 0 && price <= 1_000_000) candidates.push({ id: crypto.randomUUID(), product: "shower_fixed_90", url: fixedShowerSupplierUrl,
+      title: `Mengual · Mampara fija transparente 90 cm · ${finish} · ${sku}`, price, currency: "EUR", vat: "excluded", packageLabel: "unidad",
+      quote: `${net[1]},${net[2]} € · PVP sin IVA · Ref. ${sku}`, observedOn: now.toISOString().slice(0, 10) });
+  }
+  return candidates.sort((a, b) => a.price - b.price).slice(0, 3);
 }
 
 export function publicPriceLabel(row: PublicPriceEvidence) {

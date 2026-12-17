@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { budgetRpcClient } from "./budget-service";
-import { canonicalPublicPriceUrl, observedPublicPrices, pageShowsNetPrice, publicPriceDomains, publicPriceEvidence, publicPriceKey,
+import { canonicalPublicPriceUrl, fixedShowerSupplierUrl, observedFixedShowerPrices, observedPublicPrices, pageShowsNetPrice, publicPriceDomains, publicPriceEvidence, publicPriceKey,
   publicPriceProducts, type PublicPriceEvidence } from "./managed-price-evidence";
 import type { BudgetScope } from "./sync-status";
 
@@ -23,17 +23,13 @@ const claim = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["invalid", "waiting", "limited", "forbidden", "not_found"]) }),
 ]);
 
-async function corroborateNetPrice(row: PublicPriceEvidence): Promise<PublicPriceEvidence> {
-  if (row.vat !== "excluded") return row;
-  const url = canonicalPublicPriceUrl(row.url);
-  const unconfirmed = { ...row, vat: "unknown" as const };
-  if (!url) return unconfirmed;
+async function readRetailPage(url: string) {
   try {
     const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(6000),
       headers: { Accept: "text/html" } });
     if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/html")) {
       await response.body?.cancel();
-      return unconfirmed;
+      return null;
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -44,15 +40,22 @@ async function corroborateNetPrice(row: PublicPriceEvidence): Promise<PublicPric
         const part = await reader.read();
         if (part.done) break;
         bytes += part.value.byteLength;
-        if (bytes > 1_500_000) return unconfirmed;
+        if (bytes > 1_500_000) return null;
         body += decoder.decode(part.value, { stream: true });
       }
-      return pageShowsNetPrice(body + decoder.decode(), row.price) ? row : unconfirmed;
+      return body + decoder.decode();
     } finally { await reader.cancel().catch(() => undefined); }
-  } catch { return unconfirmed; }
+  } catch { return null; }
 }
 
-async function search(product: z.infer<typeof publicPriceKey>) {
+async function corroborateNetPrice(row: PublicPriceEvidence): Promise<PublicPriceEvidence> {
+  if (row.vat !== "excluded") return row;
+  const url = canonicalPublicPriceUrl(row.url);
+  const page = url ? await readRetailPage(url) : null;
+  return page && pageShowsNetPrice(page, row.price) ? row : { ...row, vat: "unknown" };
+}
+
+async function searchWeb(product: z.infer<typeof publicPriceKey>) {
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(24_000),
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY?.trim()}`, "Content-Type": "application/json" },
@@ -66,6 +69,13 @@ async function search(product: z.infer<typeof publicPriceKey>) {
   });
   if (!response.ok) { await response.body?.cancel(); return []; }
   return Promise.all(observedPublicPrices(await response.json(), product).map(corroborateNetPrice));
+}
+
+async function search(product: z.infer<typeof publicPriceKey>) {
+  if (product !== "shower_fixed_90") return searchWeb(product);
+  const [supplierPage, web] = await Promise.all([readRetailPage(fixedShowerSupplierUrl), searchWeb(product).catch(() => [])]);
+  const supplier = supplierPage ? observedFixedShowerPrices(supplierPage) : [];
+  return [...supplier, ...web].sort((a, b) => Number(b.vat === "excluded") - Number(a.vat === "excluded")).slice(0, 3);
 }
 
 export async function managedPublicPriceLookup(scope: BudgetScope, chatId: string, localTurn: string,

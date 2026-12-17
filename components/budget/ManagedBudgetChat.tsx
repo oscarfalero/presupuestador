@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale } from "@/lib/locale";
 import type { ManagedTurnFailure } from "@/lib/managed-chat";
+import { managedNavigationTarget } from "@/lib/managed-navigation";
+import { useBudgetStore } from "@/lib/store";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
 
 const endpoint = "/api/managed-chat";
@@ -12,7 +14,7 @@ const limits = { file: 2_500_000, total: 3_500_000, count: 3 };
 type Chat = { id: string; title: string };
 type Turn = { id: string; message: string; files: { name: string }[]; state: "pending" | "completed" | "failed" | "superseded";
   canRevise?: boolean; revising?: boolean; failure?: ManagedTurnFailure | null;
-  reply: { message: string; budgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
+  reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
 const copy = {
@@ -60,10 +62,12 @@ function Session({ scope }: { scope: BudgetScope }) {
   const t = copy[locale];
   const failures = failureCopy[locale];
   const pathname = usePathname();
+  const router = useRouter();
   const match = /^\/budgets\/([^/]+)$/.exec(pathname);
   let budgetId: string | null = null;
   try { if (match) budgetId = decodeURIComponent(match[1]); } catch { /* Invalid routes are not eligible. */ }
-  const eligible = pathname === "/" || budgetId !== null;
+  const eligible = pathname === "/" || budgetId !== null || /^\/(?:account|proposals)(?:\/|$)/.test(pathname);
+  const activeName = useBudgetStore((state) => budgetId ? state.budgets[budgetId]?.name : undefined);
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
@@ -71,6 +75,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const log = useRef<HTMLDivElement>(null);
   const reported = useRef(new Set<string>());
   const requests = useRef(new Set<string>());
+  const navigation = useRef<{ id: string; chat: string; from: string } | null>(null);
   const [available, setAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<Chat[]>([]);
@@ -174,6 +179,21 @@ function Session({ scope }: { scope: BudgetScope }) {
   const lastState = lastTurn?.state;
   const sendingId = submitted?.id;
   useEffect(() => { if (open && log.current) log.current.scrollTop = log.current.scrollHeight; }, [open, selected, lastId, lastState, sendingId]);
+  useEffect(() => {
+    const request = navigation.current;
+    if (!request) return;
+    // Never replay historical results or interrupt a different screen/conversation.
+    if (!open || selected !== request.chat || pathname !== request.from) { navigation.current = null; return; }
+    if (lastTurn?.id !== request.id || lastTurn.state === "pending") return;
+    navigation.current = null;
+    if (lastTurn.state !== "completed") return;
+    const target = managedNavigationTarget(lastTurn.reply);
+    const focused = document.activeElement;
+    const editing = focused?.matches("input,textarea,[contenteditable=true]") && focused.closest("[data-budget-editor]");
+    const sync = useSyncStore.getState();
+    if (target && target !== pathname && document.visibilityState === "visible" && !editing && sync.status === "synced" &&
+      sync.budgetScope?.userId === scope.userId && sync.budgetScope.accountId === scope.accountId) router.push(target);
+  }, [lastTurn, open, pathname, router, scope, selected]);
 
   function updateDraft(patch: Partial<Draft>) {
     if (selected) setDrafts((value) => ({ ...value, [selected]: { ...(value[selected] ?? blank), ...patch } }));
@@ -196,6 +216,7 @@ function Session({ scope }: { scope: BudgetScope }) {
     if (!chat || !message || (working && !replaceTurnId) || requests.current.has(chat)) return;
     const requestId = crypto.randomUUID();
     requests.current.add(chat);
+    navigation.current = { id: requestId, chat, from: pathname };
     setNotices((value) => ({ ...value, [chat]: undefined }));
     const newTurn: Turn = { id: requestId, message, files: draft.files, state: "pending", reply: null, revising: Boolean(replaceTurnId) };
     setSending((value) => ({ ...value, [chat]: newTurn }));
@@ -254,10 +275,13 @@ function Session({ scope }: { scope: BudgetScope }) {
           {selected && !chats.some((chat) => chat.id === selected) && <option value={selected}>{t.current}</option>}
           {chats.map((chat) => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
         </select>}
+        {activeName && <p className="mb-1 truncate text-xs text-zinc-600 dark:text-zinc-300">{locale === "es" ? "Presupuesto abierto" : "Open budget"}: {activeName}</p>}
       </header>
       <div ref={log} className="min-h-0 flex-1 space-y-4 overflow-auto overscroll-contain px-4 py-4 text-sm leading-relaxed" aria-label={t.recent}>
         {!display.length && <div className="pt-3"><p className="text-base font-semibold">{t.intro}</p><p className="mt-2 text-zinc-600 dark:text-zinc-400">{t.hint}</p></div>}
-        {display.map((turn) => <div key={turn.id} className="space-y-2">
+        {display.map((turn) => {
+          const destination = managedNavigationTarget(turn.reply);
+          return <div key={turn.id} className="space-y-2">
           <div className="ml-auto max-w-[88%] rounded-2xl bg-zinc-100 px-3 py-2 dark:bg-zinc-800">
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.message}</p>
             {turn.files.length > 0 && <p className="mt-1 text-xs text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-400">{turn.files.map((file) => file.name).join(" · ")}</p>}
@@ -266,7 +290,7 @@ function Session({ scope }: { scope: BudgetScope }) {
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.reply.message}</p>
             {turn.reply.writeStatus === "conflict" && <p>{t.conflict}</p>}
             {turn.reply.writeStatus === "rejected" && <p>{t.rejected}</p>}
-            {turn.reply.budgetId && turn.reply.version && <p className="mt-1 font-medium">{t.saved} {turn.reply.version}. <Link href={`/budgets/${encodeURIComponent(turn.reply.budgetId)}`} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
+            {destination && <p className="mt-1 font-medium">{turn.reply.version ? `${t.saved} ${turn.reply.version}. ` : ""}<Link href={destination} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
           </div>}
           {turn.state === "failed" && <div className="space-y-1 text-sm text-red-700 dark:text-red-300">
             {turn.failure ? <>
@@ -275,7 +299,8 @@ function Session({ scope }: { scope: BudgetScope }) {
                 {turn.files.length > 0 && ` ${failures.reattach}`}</p>
             </> : <p>{t.failed}</p>}
           </div>}
-        </div>)}
+        </div>;
+        })}
         {live && <p className="whitespace-pre-wrap text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-300">{live}</p>}
       </div>
       <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-700">

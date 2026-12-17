@@ -342,7 +342,11 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
           if (entry) pending.set(id, entry);
           else pending.delete(id);
         }
-        if (changed) { persist(); schedule(); }
+        if (changed) {
+          if (pending.size && useSyncStore.getState().status === "synced") setStatus("saving");
+          persist();
+          schedule();
+        }
       }), useCompanyStore.subscribe(() => schedule()), useSyncStore.subscribe(({ savedHint }, previous) => {
         if (savedHint && savedHint !== previous.savedHint && savedHint.userId === initial.userId && savedHint.accountId === initial.accountId) receiveHint(savedHint);
       }));
