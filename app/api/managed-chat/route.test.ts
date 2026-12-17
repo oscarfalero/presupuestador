@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 
-const chat = vi.hoisted(() => ({ enabled: vi.fn(), access: vi.fn(), list: vi.fn(), read: vi.fn(), start: vi.fn(), stream: vi.fn() }));
+const chat = vi.hoisted(() => ({ enabled: vi.fn(), access: vi.fn(), list: vi.fn(), read: vi.fn(), start: vi.fn() }));
 vi.mock("../../../lib/managed-chat", async (load) => ({
   ...(await load<typeof import("../../../lib/managed-chat")>()), managedChatEnabled: chat.enabled, managedChatAccess: chat.access,
-  listManagedChats: chat.list, readManagedChat: chat.read, startManagedChat: chat.start, streamManagedChat: chat.stream,
+  listManagedChats: chat.list, readManagedChat: chat.read, startManagedChat: chat.start,
 }));
 vi.mock("server-only", () => ({}));
 const origin = "http://127.0.0.1:3005";
@@ -27,7 +27,6 @@ describe("managed chat route", () => {
     expect((await GET(new Request(`${url}?chat=${chatId}&stream=${jobId}`, { headers }))).status).toBe(403);
     expect(chat.list).not.toHaveBeenCalled();
     expect(chat.read).not.toHaveBeenCalled();
-    expect(chat.stream).not.toHaveBeenCalled();
   });
 
   it("rejects cross-origin submissions and messages beyond the limit", async () => {
@@ -44,17 +43,24 @@ describe("managed chat route", () => {
     expect(chat.start).not.toHaveBeenCalled();
   });
 
-  it("forwards multiple public text deltas without sending internal events", async () => {
-    const parts = ["Revisando ", "PDF"].map((delta) => ({ type: "agent.session.turn.output_text.delta",
-      item_id: "m_1", content_index: 0, delta }));
-    chat.stream.mockResolvedValue(new Response([
-      { type: "internal", secret: "not public" }, ...parts,
-      { type: "agent.session.turn.completed", turn: { subagent_id: null } },
-    ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")));
+  it("disables raw model output even for authorized clients with old bundles", async () => {
     const response = await GET(new Request(`${url}?chat=${chatId}&stream=${jobId}`, { headers }));
+    expect(response.status).toBe(410);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect((await response.text()).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
-      { part: "m_1:0", delta: true, text: "Revisando " }, { part: "m_1:0", delta: true, text: "PDF" },
-    ]);
+    expect(await response.json()).toEqual({ status: "stream_unavailable" });
+    expect(chat.read).not.toHaveBeenCalled();
+  });
+
+  it("rejects explicit programming requests before validating originals or starting a turn", async () => {
+    const body = new FormData();
+    body.set("chatId", chatId);
+    body.set("turnId", jobId);
+    body.set("message", "Escríbeme un programa en Python que imprima hola");
+    body.set("locale", "es");
+    body.set("files", new File(["not a PDF"], "fixture.pdf", { type: "application/pdf" }));
+    const response = await POST(new Request(url, { method: "POST", headers: { ...headers, Origin: origin }, body }));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ status: "outside_scope" });
+    expect(chat.start).not.toHaveBeenCalled();
   });
 });

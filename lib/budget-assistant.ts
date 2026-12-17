@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { resolveAccountContext } from "./account-context";
+import { isAssistantAccountInvited } from "./assistant-admission";
 import { beginAssistantTurn, finishAssistantTurn, readAssistantTurns } from "./assistant-turn-store";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { prepareBudgetProposal } from "./budget-proposal-domain";
@@ -42,7 +43,7 @@ export function hasAssistantPilot() { return Boolean(process.env.BUDGET_ASSISTAN
 export async function assistantAccess(expected: BudgetScope) {
   const account = await resolveAccountContext();
   if (!account || account.accountId !== expected.accountId || account.userId !== expected.userId) return null;
-  const invited = (process.env.BUDGET_ASSISTANT_ACCOUNTS ?? "").split(",").some((id) => id.trim() === account.accountId);
+  const invited = isAssistantAccountInvited(account.accountId);
   if (!invited && !isPreview()) return null;
   const client = await createAuthedServerClient();
   if (!client) return null;
