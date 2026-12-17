@@ -49,6 +49,10 @@ In **Account → Preferences**, edit the predefined hourly rate and instructions
 
 The separate pilot API `/api/assistant-quote-context` is only for optional VAT (`ratePercent`), markup (`markupOnCostPercent`), and personal presentation (`detail`). Archived or expired values are unavailable to new tool reads. Changing or clearing an entry does not delete older tool responses from provider history.
 
+## Rehearse navigation from the managed chat
+
+On the isolated pilot, apply `0017_managed_budget_navigation.sql` and run `supabase/checks/managed_budget_navigation.sql`. From **Account → Preferences**, ask the chat to create a fictional budget. Verify the editor opens after saving, and that the conversation stays open. Ask to open an existing budget by a unique name, then edit it without repeating the name. Use two names sharing a fragment to verify the assistant asks for clarification and does not navigate. Old replies and background or conflicted drafts never trigger auto-navigation; use the budget link if automatic navigation was deferred.
+
 ## Production release gate: back up, verify, then migrate
 
 Do not run a production migration unless the operator has explicitly approved the release, a backup exists outside the repository, and a production-like restore has succeeded. Rehearse on an isolated target first, then take a **fresh** pre-change backup. Treat the dump as sensitive: it contains customer data and may contain Auth password hashes. Use encrypted restricted storage, keep a separate recoverable copy, and record the time, protected location, checksums and operator. Never attach dumps or connection strings to GitHub or load production data into a developer's local instance.

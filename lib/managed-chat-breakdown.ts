@@ -8,6 +8,7 @@ export const managedEdit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create"), operations: managedProposalOperations }),
   z.strictObject({ kind: z.literal("update"), operations: managedProposalOperations }),
   z.strictObject({ kind: z.literal("restore_item"), itemId: budgetIdSchema, version: z.number().int().positive().nullable() }),
+  z.strictObject({ kind: z.literal("open_budget"), name: z.string().trim().min(2).max(200) }),
 ]);
 export const managedReply = z.strictObject({ message: z.string().trim().min(1).max(2000), edit: managedEdit.nullable() });
 

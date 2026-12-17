@@ -14,7 +14,7 @@ import type { managedChatFiles } from "./managed-chat-files";
 
 const providerId = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const turnId = z.uuid();
-const reply = z.object({ message: z.string(), budgetId: budgetIdSchema.optional(), version: z.number().int().positive().optional(),
+const reply = z.object({ message: z.string(), budgetId: budgetIdSchema.optional(), openBudgetId: budgetIdSchema.optional(), version: z.number().int().positive().optional(),
   writeStatus: z.enum(["applied", "conflict", "rejected"]).optional() });
 const failure = z.enum(["dispatch_failed", "model_failed", "cancelled", "incomplete", "action_required", "session_expired", "timed_out", "budget_changed"]);
 export type ManagedTurnFailure = z.infer<typeof failure>;
@@ -30,6 +30,7 @@ const requiredAction = z.object({ type: z.literal("function_call"), turn_id: pro
 const requiredActions = z.object({ required_actions: z.array(z.unknown()).nullish() });
 const priceContract = () => managedPublicPriceEnabled() ? publicPriceContract : undefined;
 const contextContract = () => assistantQuoteContextEnabled() ? quoteContextContract : undefined;
+const navigationContract = 'When the current user asks to open, switch to or work on a named existing budget instead of the current open budget, use open_budget with the exact identifying phrase from their request (only the name or client, no URL or ID). If the target is missing, ask for its name. For a requested edit to a different budget, open it first without edits; the user can then request the change. Never pick an implicitly referenced older budget from history. Use the open budget by default for edits and create a separate budget when requested.';
 function managedTools() {
   const tools = [...(managedPublicPriceEnabled() ? [publicPriceTool] : []), ...(assistantQuoteContextEnabled() ? [quoteContextTool] : [])];
   return tools.length ? { tools: [...tools, { type: "programmatic_tool_calling", enabled: false }] } : {};
@@ -138,7 +139,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     submitting = true;
     const response = await provider(`/sessions/${sessionId}/events`, { key: input.turnId, body: { events: [{ type: "agent.session.input.message",
       input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify({
-        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(), quoteContext: contextContract() },
+        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(), quoteContext: contextContract(), navigation: navigationContract },
         userRequest: input.message, replyLanguage: input.locale, suppliedFiles: descriptors, openBudget: projected,
       }) }] }],
     }] } });
@@ -172,7 +173,7 @@ async function dispatchRevision(scope: BudgetScope, chatId: string, pending: z.i
     const response = await provider(`/sessions/${sessionId}/events`, { key: pending.id, body: { events: [{ type: "agent.session.input.message",
       input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify({
         serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(),
-          quoteContext: contextContract(), revisionToken: pending.revision_token,
+          quoteContext: contextContract(), navigation: navigationContract, revisionToken: pending.revision_token,
           revisedReply: 'This replaces previous instructions where they conflict. Keep applicable original context and workspace files. A revised answer is accepted only with the revisionToken in this contract. The final JSON has exactly three fields: message, edit, revisionToken. Copy the revisionToken verbatim even for read-only answers. Never report a previous answer as final.' },
         userRequest: pending.message, replyLanguage: pending.locale, openBudget: managedBudgetContext(document),
       }) }] }],
@@ -203,6 +204,12 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
   if (!parsed) return fail(scope, chatId, pending.id, providerTurn, "incomplete");
   const { message, edit } = parsed;
   if (!edit) return finish(scope, chatId, pending, providerTurn, message);
+  if (edit.kind === "open_budget") {
+    const { error } = await budgetRpcClient().rpc("finish_managed_budget_navigation", { ...args(scope), p_chat_id: chatId, p_turn_id: pending.id,
+      p_provider_turn: providerTurn, p_revision_token: pending.revision_token ?? null, p_name: edit.name });
+    if (error) throw error;
+    return;
+  }
   try {
     const pricing = managedPublicPriceEnabled() && edit.kind !== "restore_item" ? await readManagedPublicPrices(scope, chatId, providerTurn) : undefined;
     if (edit.kind === "create") {
