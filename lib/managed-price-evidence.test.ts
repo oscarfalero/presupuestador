@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalPublicPriceUrl, observedPublicPrices, pageShowsNetPrice, type PublicPriceEvidence } from "./managed-price-evidence";
+import { canonicalPublicPriceUrl, fixedShowerSupplierUrl, observedFixedShowerPrices, observedPublicPrices, pageShowsNetPrice, type PublicPriceEvidence } from "./managed-price-evidence";
 import { managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
 
 const url = "https://tienda.bigmatcordoba.es/shop/product/fixture";
@@ -36,6 +36,15 @@ describe("public price evidence", () => {
     expect(pageShowsNetPrice(html, 8.99)).toBe(false);
     expect(pageShowsNetPrice("<script>7,43 € sin impuestos</script><del>7,43 € sin impuestos</del>", 7.43)).toBe(false);
     expect(observedPublicPrices(answer({ ...row, quote: "7,43 €" }), "tile_adhesive_25kg")[0].vat).toBe("unknown");
+  });
+
+  it("ties a public shower price to the width and before-tax column of its own variant", () => {
+    const variant = (width: number, net: string, gross: string, sku: string) => `<tr><td data-th="SKU">${sku}</td>
+      <td data-th="Acabado Perfil mampara">Blanco</td><td data-th="Acabado Cristal mampara">Transparente</td>
+      <td data-th="Ancho mampara">${width}</td><td data-th="PVP sin iva">${net} €</td><td data-th="PVP con iva">${gross} €</td></tr>`;
+    const html = `<table>${variant(80, "325,22", "393,52", "9005175")}${variant(90, "335,01", "405,36", "9005186")}</table>`;
+    expect(observedFixedShowerPrices(html)).toMatchObject([{ price: 335.01, url: fixedShowerSupplierUrl, vat: "excluded", title: expect.stringContaining("9005186") }]);
+    expect(observedFixedShowerPrices(html.replaceAll("PVP sin iva", "PVP"))).toEqual([]);
   });
 
   it("uses the server observation, not the model's amount or URL, in the internal breakdown", () => {
