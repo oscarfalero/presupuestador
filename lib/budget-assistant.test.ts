@@ -4,7 +4,8 @@ import { localAssistantReply } from "./budget-assistant-edits";
 import { createBudget } from "./budget-types";
 
 const mocks = vi.hoisted(() => ({ context: vi.fn(), client: vi.fn(), write: vi.fn(), rpc: vi.fn(),
-  begin: vi.fn(), finish: vi.fn(), history: vi.fn(), attachment: vi.fn() }));
+  begin: vi.fn(), finish: vi.fn(), history: vi.fn(), attachment: vi.fn(), admission: vi.fn(), mayDispatch: vi.fn() }));
+vi.mock("./assistant-operations", () => ({ assistantAdmissionOpen: mocks.admission, legacyTurnMayDispatch: mocks.mayDispatch }));
 vi.mock("server-only", () => ({}));
 vi.mock("./account-context", () => ({ resolveAccountContext: mocks.context }));
 vi.mock("./supabase-server", () => ({ createAuthedServerClient: mocks.client }));
@@ -40,6 +41,8 @@ beforeEach(() => {
   vi.stubEnv("BUDGET_ASSISTANT_REASONING_EFFORT", undefined);
   vi.stubEnv("OPENAI_API_KEY", "fake-unit-test-key");
   mocks.context.mockResolvedValue(actor);
+  mocks.admission.mockResolvedValue(true);
+  mocks.mayDispatch.mockResolvedValue(true);
   mocks.rpc.mockResolvedValue({ data: null });
   mocks.write.mockResolvedValue({ status: "applied", version: 4, replayed: false });
   mocks.begin.mockResolvedValue({ status: "started", lease });
@@ -52,6 +55,13 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("web assistant pilot boundary", () => {
   it("rejects a mismatched account before calling the provider", async () => {
     expect(await budgetAssistantTurn(input, { ...scope, accountId: "other" })).toEqual({ status: "forbidden" });
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("does not start a legacy turn or contact the provider during a global pause", async () => {
+    mocks.admission.mockResolvedValue(false);
+    expect(await budgetAssistantTurn(input, scope)).toEqual({ status: "unavailable" });
+    expect(mocks.begin).not.toHaveBeenCalled();
     expect(provider).not.toHaveBeenCalled();
   });
 

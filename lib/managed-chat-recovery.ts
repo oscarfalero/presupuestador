@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { isAssistantAccountInvited } from "./assistant-admission";
+import { requestManagedCleanup } from "./assistant-operations";
 import { budgetRpcClient } from "./budget-service";
 import { readManagedChat } from "./managed-chat";
 
@@ -19,6 +20,7 @@ export async function recoverManagedChats() {
         await readManagedChat({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId);
       } else {
         // A still-valid database membership does not override pilot revocation.
+        await requestManagedCleanup({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId);
         const revoked = await rpc.rpc("fail_managed_agent_turn", { p_account_id: job.accountId, p_actor_id: job.userId,
           p_chat_id: job.chatId, p_turn_id: job.turnId, p_provider_turn: null, p_failure_code: "cancelled" });
         if (revoked.error) throw revoked.error;
