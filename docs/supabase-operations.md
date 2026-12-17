@@ -26,9 +26,28 @@ psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_ST
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/budget_assistant_history.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/assistant_attachment_queue.sql
 psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/assistant_conversation_history.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/managed_agent_chat.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/managed_agent_recovery.sql
+psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -X -v ON_ERROR_STOP=1 -f supabase/checks/managed_agent_revisions.sql
 ```
 
 `db reset` discards local data. Do not add a remote flag or connect a development checkout to production. The SQL checks use two test identities and roll back their fixtures. For an end-to-end check, also use each signed-in test user's own session against the local Data API: each can read their own account and membership, but querying the other account ID returns no rows and attempting to change a membership fails.
+
+## Reconcile a managed agent turn after a restart
+
+On the isolated pilot only, apply migrations `0012` and `0013`. Configure the server and recovery process with the same dedicated `MANAGED_CHAT_RECOVERY_SECRET` (at least 32 characters). Keep it in a private environment file or secret store, separate from the provider and Supabase keys. Set `MANAGED_CHAT_RECOVERY_ORIGIN` to the exact app origin if it differs from `http://127.0.0.1:3005`.
+
+With those variables loaded, run `node scripts/managed-chat-recovery.mjs --watch`. Without `--watch`, it checks one batch and exits. When the machine secret is configured, keep the worker running: it replaces the short post-response fallback. It can be restarted without resubmitting an initial model request; unreleased recovery claims expire after 90 seconds. The browser can also reconcile a pending answer when the conversation is opened. Explicit user revisions are durably queued and can retry delivery with the same provider idempotency key if the acknowledgment was lost.
+
+For a local rehearsal, submit a fictional request, close the browser, restart Next.js, then start the recovery process. Check the persisted chat outcome and versioned budget rather than relying on streamed text. A terminal model failure is visible in the conversation and cannot save a late or partial result. To test steering, change a quantity while a job is working. The old instruction should show as replaced; verify the revision alone saved and retained its PDF evidence. If the original already saved, the revision endpoint rejects the change instead of disguising it as a replacement. Do not enable the managed feature or its worker in production before the release and security gates.
+
+## Rehearse saved quote defaults
+
+On the isolated pilot, apply migrations `0015`–`0016`, run `supabase/checks/assistant_quote_context.sql` and `supabase/checks/managed_company_preferences.sql`, and set `MANAGED_QUOTE_CONTEXT=1`. Start a **new chat** so the managed session registers both company preference topics. Do not send real company values to the provider before #88 review.
+
+In **Account → Preferences**, edit the predefined hourly rate and instructions. Wait for the company profile to sync, then ask for the saved values. The assistant reads those fields on demand; clearing the hourly field does not fall back to the old pilot rate. Ask for a quote at a different rate for that job only, then verify the budget and profile independently. These company preferences do not travel to public-price searches.
+
+The separate pilot API `/api/assistant-quote-context` is only for optional VAT (`ratePercent`), markup (`markupOnCostPercent`), and personal presentation (`detail`). Archived or expired values are unavailable to new tool reads. Changing or clearing an entry does not delete older tool responses from provider history.
 
 ## Production release gate: back up, verify, then migrate
 

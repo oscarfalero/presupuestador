@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readManagedChat } from "./managed-chat";
+import { recoverManagedChats } from "./managed-chat-recovery";
+
+const rpc = vi.hoisted(() => vi.fn());
+vi.mock("server-only", () => ({}));
+vi.mock("./budget-assistant", () => ({ assistantAccess: vi.fn() }));
+vi.mock("./budget-service", () => ({ budgetRpcClient: () => ({ rpc }) }));
+const scope = { accountId: "a0000000-0000-4000-8000-000000000092", userId: "b0000000-0000-4000-8000-000000000092" };
+const chat = "c0000000-0000-4000-8000-000000000092";
+const turn = "d0000000-0000-4000-8000-000000000092";
+const token = "e0000000-0000-4000-8000-000000000092";
+const provider = vi.fn();
+const pending = () => ({ id: turn, locale: "es", budget_id: null, budget_version: null, provider_previous_turn: "prior",
+  created_at: new Date().toISOString(), state: "pending", reply: null as { message: unknown } | null,
+  failure_code: null as string | null, message: "Prepara un presupuesto", files: [] });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("fetch", provider);
+  vi.stubEnv("OPENAI_API_KEY", "fake-unit-test-key");
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+function mockTurn(extra: Record<string, unknown> = {}) {
+  let row = { ...pending(), ...extra };
+  rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === "claim_managed_agent_recovery") return { data: [{ ...scope, chatId: chat, turnId: turn, token }] };
+    if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: "environment", turns: [row] } };
+    if (name === "fail_managed_agent_turn") {
+      row = { ...row, state: "failed", failure_code: String(args.p_failure_code) };
+      return { data: true };
+    }
+    if (name === "finish_managed_agent_turn") {
+      row = { ...row, state: "completed", reply: { message: args.p_message } };
+      return { data: true };
+    }
+    if (name === "release_managed_agent_recovery") return { data: true };
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+}
+
+describe("durable reconciliation", () => {
+  it("persists a clear model failure without reading drafts or writing a quote", async () => {
+    mockTurn();
+    provider.mockResolvedValue(Response.json({ data: [{ id: "current", status: "failed", error: { message: "do not persist provider text" } }] }));
+    await expect(recoverManagedChats()).resolves.toEqual({ claimed: 1, deferred: 0 });
+    expect(await readManagedChat(scope, chat)).toEqual([{ id: turn, state: "failed", failure: "model_failed",
+      message: "Prepara un presupuesto", reply: null, files: [], canRevise: false, revising: false }]);
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the turn pending on a transient provider failure and releases only its own lease", async () => {
+    mockTurn();
+    provider.mockResolvedValue(new Response(null, { status: 503 }));
+    await expect(recoverManagedChats()).resolves.toEqual({ claimed: 1, deferred: 1 });
+    expect(rpc).toHaveBeenCalledWith("release_managed_agent_recovery", expect.objectContaining({ p_token: token, p_delay_seconds: 30 }));
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("fail_managed_agent_turn");
+  });
+
+  it("does not reuse the previous provider result and gives a new final item time to appear", async () => {
+    mockTurn();
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "prior", status: "completed", completed_at: 1 }] }));
+    expect((await readManagedChat(scope, chat))?.[0].state).toBe("pending");
+    expect(provider).toHaveBeenCalledTimes(1);
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed", completed_at: Date.now() / 1000 }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "commentary", status: "completed" }] }));
+    expect((await readManagedChat(scope, chat))?.[0].state).toBe("pending");
+  });
+
+  it("marks an invalid final result incomplete, never saving a partial quote", async () => {
+    mockTurn();
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "final_answer", status: "completed",
+        content: [{ type: "output_text", text: '{"edit":' }] }] }));
+    expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "incomplete", reply: null });
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+  });
+
+  it("discards final text from before the steering input and saves only a matching revision", async () => {
+    const revisionToken = "f0000000-0000-4000-8000-000000000092";
+    mockTurn({ revision_token: revisionToken, revision_of: token, submitted_at: new Date().toISOString() });
+    const model = () => Response.json({ data: [{ id: "current", status: "completed", completed_at: Date.now() / 1000 }] });
+    const anchor = { type: "message", role: "user", content: [{ type: "input_text", text: JSON.stringify({ serverContract: { revisionToken } }) }] };
+    const final = { type: "message", role: "assistant", phase: "final_answer", status: "completed",
+      content: [{ type: "output_text", text: JSON.stringify({ message: "Updated answer", edit: null, revisionToken }) }] };
+    provider.mockResolvedValueOnce(model()).mockResolvedValueOnce(Response.json({ data: [anchor, final] }));
+    expect((await readManagedChat(scope, chat))?.[0].state).toBe("pending");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+    provider.mockResolvedValueOnce(model()).mockResolvedValueOnce(Response.json({ data: [final, anchor] }));
+    const result = await readManagedChat(scope, chat);
+    expect(result?.[0]).toMatchObject({ state: "completed", reply: { message: "Updated answer" } });
+    expect(JSON.stringify(result)).not.toContain(revisionToken);
+    expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_revision_token: revisionToken, p_message: "Updated answer" }));
+  });
+});
