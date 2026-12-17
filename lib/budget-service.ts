@@ -22,7 +22,7 @@ type Scope = { userId: string; accountId: string };
 
 export function budgetRpcClient() {
   const config = cloudConfig();
-  const secret = process.env.SUPABASE_BUDGET_SECRET_KEY;
+  const secret = process.env.SUPABASE_BUDGET_SECRET_KEY?.trim() || process.env.SUPABASE_SECRET_KEY?.trim();
   if (!config || !secret) throw new Error("Versioned budget writes are not configured");
   return createClient(config.url, secret, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
