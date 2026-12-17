@@ -9,7 +9,8 @@ import { refreshSession } from "@/lib/supabase-server";
  */
 export default async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
-  if (!isCloudEnabled()) return NextResponse.next();
+  // The machine endpoint authenticates itself with a dedicated bearer secret, not Supabase cookies.
+  if (path === "/api/internal/managed-chat-recovery" || !isCloudEnabled()) return NextResponse.next();
   const { response, userId } = await refreshSession(req);
   const isLogin = path === "/login" || path.startsWith("/auth/");
   if (!userId && !isLogin) return NextResponse.redirect(new URL("/login", req.nextUrl));

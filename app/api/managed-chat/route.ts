@@ -93,12 +93,13 @@ export async function POST(request: Request) {
     try { form = await new Response(capped, { headers: { "Content-Type": type } }).formData(); }
     catch (error) { return total > managedMaxTotalBytes + 24_000 || error instanceof AttachmentInputError ? json({ status: "too_large" }, 413) : json({ status: "invalid" }, 400); }
     const parsed = managedInput.safeParse({ chatId: form.get("chatId"), turnId: form.get("turnId"), message: form.get("message"),
-      locale: form.get("locale"), budgetId: form.get("budgetId") || null });
+      locale: form.get("locale"), budgetId: form.get("budgetId") || null, replaceTurnId: form.get("replaceTurnId") ?? undefined });
     const attachments = form.getAll("files");
-    if (!parsed.success || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
+    if (!parsed.success || (parsed.data.replaceTurnId && attachments.length) || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
     const files = await managedChatFiles(attachments as File[], parsed.data.turnId);
     const status = await startManagedChat(scope, parsed.data, files);
-    if (status === "started" || status === "pending") {
+    // A configured recovery worker replaces this best-effort fallback.
+    if ((status === "started" || status === "pending") && (process.env.MANAGED_CHAT_RECOVERY_SECRET?.trim().length ?? 0) < 32) {
       const { chatId, turnId } = parsed.data;
       after(async () => {
         // Bounded server-side reconciliation; an interrupted invocation can be recovered when the chat is reopened.
@@ -106,13 +107,13 @@ export async function POST(request: Request) {
         while (Date.now() < deadline) {
           await delay(4000);
           try {
-            const turns = await readManagedChat(scope, chatId);
+            const turns = await readManagedChat(scope, chatId, turnId);
             if (!turns?.some((turn) => turn.id === turnId && turn.state === "pending")) return;
           } catch { /* Transient provider failure: retry within the time budget. */ }
         }
       });
     }
-    const codes = { existing: 202, started: 202, pending: 202, expired: 409, busy: 409, limited: 429, invalid: 400,
+    const codes = { existing: 202, started: 202, pending: 202, expired: 409, revision_conflict: 409, busy: 409, limited: 429, invalid: 400,
       forbidden: 403, not_found: 404, unavailable: 503 };
     return json({ status }, codes[status]);
   } catch (error) {

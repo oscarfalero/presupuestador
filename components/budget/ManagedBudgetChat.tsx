@@ -4,18 +4,50 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale } from "@/lib/locale";
+import type { ManagedTurnFailure } from "@/lib/managed-chat";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
 
 const endpoint = "/api/managed-chat";
 const limits = { file: 2_500_000, total: 3_500_000, count: 3 };
 type Chat = { id: string; title: string };
-type Turn = { id: string; message: string; files: { name: string }[]; state: "pending" | "completed" | "failed";
+type Turn = { id: string; message: string; files: { name: string }[]; state: "pending" | "completed" | "failed" | "superseded";
+  canRevise?: boolean; revising?: boolean; failure?: ManagedTurnFailure | null;
   reply: { message: string; budgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
 const copy = {
-  es: { assistant: "Asistente", close: "Plegar asistente", fresh: "Nuevo chat", recent: "Conversaciones recientes", current: "Conversación nueva", input: "Mensaje para el asistente", send: "Enviar", upload: "Adjuntar archivos", remove: "Quitar", intro: "¿Qué quieres presupuestar?", hint: "Puedes pedir un presupuesto completo o un cambio en el que tienes abierto.", working: "El agente está trabajando…", resume: "Puedes plegar el chat mientras trabaja.", failed: "No se pudo completar ese encargo. No se guardaron cambios.", saved: "Versión guardada", view: "Abrir presupuesto", conflict: "El presupuesto cambió entretanto. No sobrescribí nada.", rejected: "El cambio no se guardó.", error: "No se pudo confirmar el envío. El mensaje se conservó; revisa el chat antes de reenviarlo.", limit: "Hay demasiados encargos en curso o se alcanzó el límite. Inténtalo más tarde.", size: "Puedes adjuntar hasta 3 archivos de 2,5 MB cada uno (3,5 MB en total).", type: "Elige PDF, Excel (.xlsx) o fotos JPEG/PNG.", expired: "La sesión ya no está disponible. Inicia un chat nuevo.", connection: "No se pudo consultar el avance. Se volverá a intentar." },
-  en: { assistant: "Assistant", close: "Minimize assistant", fresh: "New chat", recent: "Recent conversations", current: "New conversation", input: "Message to the assistant", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", resume: "You can minimize the chat while it works.", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
+  es: { assistant: "Asistente", close: "Plegar asistente", fresh: "Nuevo chat", recent: "Conversaciones recientes", current: "Conversación nueva", input: "Mensaje para el asistente", send: "Enviar", upload: "Adjuntar archivos", remove: "Quitar", intro: "¿Qué quieres presupuestar?", hint: "Puedes pedir un presupuesto completo o un cambio en el que tienes abierto.", working: "El agente está trabajando…", failed: "No se pudo completar ese encargo. No se guardaron cambios.", saved: "Versión guardada", view: "Abrir presupuesto", conflict: "El presupuesto cambió entretanto. No sobrescribí nada.", rejected: "El cambio no se guardó.", error: "No se pudo confirmar el envío. El mensaje se conservó; revisa el chat antes de reenviarlo.", limit: "Hay demasiados encargos en curso o se alcanzó el límite. Inténtalo más tarde.", size: "Puedes adjuntar hasta 3 archivos de 2,5 MB cada uno (3,5 MB en total).", type: "Elige PDF, Excel (.xlsx) o fotos JPEG/PNG.", expired: "La sesión ya no está disponible. Inicia un chat nuevo.", connection: "No se pudo consultar el avance. Se volverá a intentar." },
+  en: { assistant: "Assistant", close: "Minimize assistant", fresh: "New chat", recent: "Recent conversations", current: "New conversation", input: "Message to the assistant", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
+};
+
+const revisionConflictCopy = {
+  es: "El encargo cambió antes de recibir el mensaje. Revísalo y vuelve a enviarlo si procede.",
+  en: "The job changed before receiving this message. Check it and send again if needed.",
+};
+
+const failureCopy = {
+  es: {
+    dispatch_failed: "No se pudo iniciar el encargo en el modelo.",
+    model_failed: "El modelo falló antes de terminar el encargo.",
+    cancelled: "El encargo se interrumpió antes de terminar.",
+    incomplete: "El modelo no entregó un resultado final válido.",
+    action_required: "El modelo no pudo seguir con la información disponible.",
+    session_expired: "La sesión del modelo venció antes de terminar.",
+    timed_out: "El encargo agotó su tiempo sin entregar un resultado final.",
+    budget_changed: "El presupuesto cambió antes de enviar la nueva instrucción.",
+    unchanged: "No se guardó ningún cambio de este encargo.",
+    retry: "Puedes volver a enviar la solicitud.",
+    newChat: "Inicia un chat nuevo para volver a enviar la solicitud.",
+    reattach: "Si vuelves a intentarlo en un chat nuevo, adjunta de nuevo los archivos.",
+  },
+  en: {
+    dispatch_failed: "The job could not start in the model.", model_failed: "The model failed before finishing the job.",
+    cancelled: "The job was interrupted before it finished.", incomplete: "The model did not deliver a valid final result.",
+    action_required: "The model could not finish with the information available.", session_expired: "The model session expired before it finished.",
+    timed_out: "The job ran out of time without producing a final result.", budget_changed: "The budget changed before the new instruction could be sent.", unchanged: "No changes from this job were saved.",
+    retry: "You can send the request again.", newChat: "Start a new chat to send the request again.",
+    reattach: "If you retry in a new chat, attach the files again.",
+  },
 };
 
 export function ManagedBudgetChat() {
@@ -26,6 +58,7 @@ export function ManagedBudgetChat() {
 function Session({ scope }: { scope: BudgetScope }) {
   const locale = useLocale();
   const t = copy[locale];
+  const failures = failureCopy[locale];
   const pathname = usePathname();
   const match = /^\/budgets\/([^/]+)$/.exec(pathname);
   let budgetId: string | null = null;
@@ -45,7 +78,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [sending, setSending] = useState<Partial<Record<string, Turn>>>({});
-  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es>>>({});
+  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict">>>({});
   const [offlineChat, setOfflineChat] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [streamText, setStreamText] = useState<{ key: string; parts: Record<string, string> } | null>(null);
@@ -53,8 +86,9 @@ function Session({ scope }: { scope: BudgetScope }) {
   const turns = selected ? threads[selected] ?? [] : [];
   const submitted = selected ? sending[selected] : undefined;
   const pending = turns.find((turn) => turn.state === "pending");
-  const pendingId = pending?.id;
+  const pendingId = pending?.revising ? undefined : pending?.id;
   const working = Boolean(submitted || pending);
+  const replaceTurnId = !submitted && pending?.canRevise && !draft.files.length ? pending.id : undefined;
   const live = pendingId && streamText?.key === pendingId ? Object.values(streamText.parts)
     .filter((text) => text.trim() && !/^[{`]/.test(text.trimStart())).join("\n") : "";
 
@@ -135,8 +169,9 @@ function Session({ scope }: { scope: BudgetScope }) {
   }, [selected, open, eligible, pendingId, scope]);
 
   useEffect(() => { if (!eligible && dialog.current?.open) dialog.current.close(); }, [eligible]);
-  const lastId = turns.at(-1)?.id;
-  const lastState = turns.at(-1)?.state;
+  const lastTurn = turns.at(-1);
+  const lastId = lastTurn?.id;
+  const lastState = lastTurn?.state;
   const sendingId = submitted?.id;
   useEffect(() => { if (open && log.current) log.current.scrollTop = log.current.scrollHeight; }, [open, selected, lastId, lastState, sendingId]);
 
@@ -158,29 +193,33 @@ function Session({ scope }: { scope: BudgetScope }) {
     event.preventDefault();
     const chat = selected;
     const message = draft.message.trim();
-    if (!chat || !message || working || requests.current.has(chat)) return;
+    if (!chat || !message || (working && !replaceTurnId) || requests.current.has(chat)) return;
     const requestId = crypto.randomUUID();
     requests.current.add(chat);
     setNotices((value) => ({ ...value, [chat]: undefined }));
-    setSending((value) => ({ ...value, [chat]: { id: requestId, message, files: draft.files, state: "pending", reply: null } }));
+    const newTurn: Turn = { id: requestId, message, files: draft.files, state: "pending", reply: null, revising: Boolean(replaceTurnId) };
+    setSending((value) => ({ ...value, [chat]: newTurn }));
     setDrafts((value) => ({ ...value, [chat]: blank }));
     const body = new FormData();
     body.set("chatId", chat); body.set("turnId", requestId); body.set("message", message); body.set("locale", locale);
     if (budgetId) body.set("budgetId", budgetId);
+    if (replaceTurnId) body.set("replaceTurnId", replaceTurnId);
     for (const file of draft.files) body.append("files", file);
     try {
       const response = await fetch(endpoint, { method: "POST", body, signal: AbortSignal.timeout(80_000),
         headers: { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId } });
       if (!response.ok) {
         const { status } = await response.json() as { status?: string };
-        const issue = status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
+        const issue = status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
           status === "limited" || status === "busy" ? "limit" : "error";
         setNotices((value) => ({ ...value, [chat]: issue }));
         setDrafts((value) => value[chat] === blank ? { ...value, [chat]: draft } : value);
       } else {
         setChats((value) => value.some((entry) => entry.id === chat) ? value : [{ id: chat, title: message.slice(0, 90) }, ...value].slice(0, 30));
-        setThreads((value) => (value[chat] ?? []).some((row) => row.id === requestId) ? value :
-          { ...value, [chat]: [...(value[chat] ?? []), { id: requestId, message, files: draft.files, state: "pending", reply: null }] });
+        setThreads((value) => (value[chat] ?? []).some((row) => row.id === requestId) ? value : {
+          ...value, [chat]: [...(value[chat] ?? []).map((row): Turn => row.id === replaceTurnId && row.state === "pending" ?
+            { ...row, state: "superseded", canRevise: false } : row), newTurn],
+        });
       }
     } catch {
       setNotices((value) => ({ ...value, [chat]: "error" }));
@@ -229,21 +268,29 @@ function Session({ scope }: { scope: BudgetScope }) {
             {turn.reply.writeStatus === "rejected" && <p>{t.rejected}</p>}
             {turn.reply.budgetId && turn.reply.version && <p className="mt-1 font-medium">{t.saved} {turn.reply.version}. <Link href={`/budgets/${encodeURIComponent(turn.reply.budgetId)}`} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
           </div>}
-          {turn.state === "failed" && <p className="text-sm text-red-700 dark:text-red-300">{t.failed}</p>}
+          {turn.state === "failed" && <div className="space-y-1 text-sm text-red-700 dark:text-red-300">
+            {turn.failure ? <>
+              <p className="font-medium">{failures[turn.failure]} {failures.unchanged}</p>
+              <p>{["session_expired", "action_required", "timed_out", "dispatch_failed", "budget_changed"].includes(turn.failure) ? failures.newChat : failures.retry}
+                {turn.files.length > 0 && ` ${failures.reattach}`}</p>
+            </> : <p>{t.failed}</p>}
+          </div>}
         </div>)}
         {live && <p className="whitespace-pre-wrap text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-300">{live}</p>}
       </div>
       <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-700">
-        <div role="status">{working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300"><span aria-hidden="true" className="size-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" />{t.working}</p>}</div>
-        {working && <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-400">{t.resume}</p>}
-        {(notice || offlineChat === selected) && <p role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice ? t[notice] : t.connection}</p>}
+        <div role="status">
+          {working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300"><span aria-hidden="true" className="size-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" />{t.working}</p>}
+          {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
+        </div>
+        {(notice || offlineChat === selected) && <p role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
         <form onSubmit={(event) => void send(event)} className="space-y-2">
           {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`}>
             <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
               className="min-h-8 max-w-56 truncate rounded-md bg-zinc-100 px-2 text-xs dark:bg-zinc-800">{file.name} ×</button></li>)}</ul>}
           <div className="flex items-end gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 dark:border-zinc-700 dark:bg-zinc-800/60">
             <label title={t.upload} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md focus-within:ring-2 focus-within:ring-zinc-500">
-              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
+              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
                 onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
               <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m9 13 5-5a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l8-8" strokeLinecap="round" /></svg>
             </label>
@@ -253,7 +300,7 @@ function Session({ scope }: { scope: BudgetScope }) {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
               }} className="min-w-0 flex-1 resize-none rounded-md bg-transparent p-2 text-base" />
-            <button type="submit" disabled={working || !draft.message.trim()} className="min-h-11 shrink-0 rounded-lg bg-zinc-900 px-2.5 text-sm font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">{t.send}</button>
+            <button type="submit" disabled={(working && !replaceTurnId) || !draft.message.trim()} className="min-h-11 shrink-0 rounded-lg bg-zinc-900 px-2.5 text-sm font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">{t.send}</button>
           </div>
         </form>
       </div>
