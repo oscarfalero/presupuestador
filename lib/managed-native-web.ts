@@ -1,9 +1,13 @@
 import "server-only";
 
 // Model-generated queries are not structurally isolated from private context.
-// This experiment must only run against synthetic data in the local dev server.
-export const managedNativeWebEnabled = () => process.env.NODE_ENV !== "production" && process.env.MANAGED_NATIVE_WEB_SEARCH === "1" &&
-  /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+// In production the separate text-only pilot is opt-in for one assistant account.
+export function managedNativeWebEnabled(accountId: string) {
+  if (process.env.MANAGED_NATIVE_WEB_SEARCH !== "1") return false;
+  if (process.env.NODE_ENV !== "production") return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+  return process.env.VERCEL_ENV === "production" && process.env.MANAGED_CHAT_ORIGINALS === "0" &&
+    process.env.MANAGED_NATIVE_WEB_ACCOUNT?.trim() === accountId;
+}
 export const nativeWebTool = { type: "web_search", mode: "live" } as const;
 export const nativeWebContract = [
   "Decide what to research using live web search when public prices would help. Form your own queries and compare sources, products, pack sizes, VAT, shipping and availability as needed. There is no product catalogue or supplier restriction on research.",
