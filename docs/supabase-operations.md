@@ -55,6 +55,8 @@ On the isolated pilot, apply `0017_managed_budget_navigation.sql` and run `supab
 
 ## Production release gate: back up, verify, then migrate
 
+For the managed assistant, also rehearse [emergency stop, retention and restore](assistant-emergency-and-retention.md) with the operator and settle the provider data policy. Merging code does not authorize applying migrations or enabling any real accounts.
+
 Do not run a production migration unless the operator has explicitly approved the release, a backup exists outside the repository, and a production-like restore has succeeded. Rehearse on an isolated target first, then take a **fresh** pre-change backup. Treat the dump as sensitive: it contains customer data and may contain Auth password hashes. Use encrypted restricted storage, keep a separate recoverable copy, and record the time, protected location, checksums and operator. Never attach dumps or connection strings to GitHub or load production data into a developer's local instance.
 
 1. Confirm the production project reference, PostgreSQL version and applied migration history. Older installations may have run `0001_beta.sql` in the SQL editor; do not assume there is a migration ledger or blindly re-run old migrations. Inspect and reconcile the schema and ledger on a restored target before any production change.

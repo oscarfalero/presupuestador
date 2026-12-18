@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { resolveAccountContext } from "./account-context";
 import { isAssistantAccountInvited } from "./assistant-admission";
+import { assistantAdmissionOpen, legacyTurnMayDispatch } from "./assistant-operations";
 import { beginAssistantTurn, finishAssistantTurn, readAssistantTurns } from "./assistant-turn-store";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { prepareBudgetProposal } from "./budget-proposal-domain";
@@ -100,12 +101,15 @@ export async function budgetAssistantTurn(input: ChatRequest, scope: BudgetScope
   const access = await assistantAccess(scope);
   if (!access) return { status: "forbidden" } as const;
   if (!access.connected) return { status: "unconfigured" } as const;
+  if (!await assistantAdmissionOpen()) return { status: "unavailable" } as const;
   if (input.attachmentId && process.env.BUDGET_ASSISTANT_ATTACHMENTS !== "1") return { status: "forbidden" } as const;
   const admission = await beginAssistantTurn(scope, input);
   if (admission.status === "replay") return admission.reply;
   if (admission.status !== "started") return { status: admission.status };
   let response: Awaited<ReturnType<typeof executeTurn>>;
-  try { response = await executeTurn(input, scope, access, admission.lease, signal); }
+  try {
+    response = await executeTurn(input, scope, access, admission.lease, signal);
+  }
   catch { response = { status: "unavailable" }; }
   const finished = await finishAssistantTurn(scope, input, admission.lease, response.status === "ok" ? response : null);
   return finished ? response : { status: "unavailable" } as const;
@@ -119,6 +123,7 @@ async function executeTurn(input: ChatRequest, scope: BudgetScope,
     if (attachment.status !== "completed" || !attachment.evidence) return { status: "attachment_unavailable" } as const;
     if (access.demo) return { status: "ok", message: es ? "El archivo se procesó. Abre Ver extracción para consultar las referencias. No cambié el presupuesto." :
       "The file was processed. Open View extraction to see the references. I didn't change the budget." } as const;
+    if (!await legacyTurnMayDispatch(scope, input.requestId, lease)) return { status: "unavailable" } as const;
     const output = assistantReply.safeParse(await askProvider(input, [], null, null, signal, evidenceForAssistant(attachment.evidence)));
     // Entirely separate, read-only return path: never dispatch document-driven writes.
     if (!output.success || output.data.edit !== null) return { status: "attachment_unavailable" } as const;
@@ -159,6 +164,7 @@ async function executeTurn(input: ChatRequest, scope: BudgetScope,
     const history: Turn[] = prior.turns.flatMap((turn) => [
       { role: "user", content: turn.message }, { role: "assistant", content: turn.reply.message.slice(0, 2000) },
     ]);
+    if (!await legacyTurnMayDispatch(scope, input.requestId, lease)) return { status: "unavailable" } as const;
     output = await askProvider(input, history, openBudget, saved?.version ?? null, signal);
   }
   const parsed = assistantReply.safeParse(output);

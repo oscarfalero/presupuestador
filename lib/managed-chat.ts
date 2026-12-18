@@ -8,6 +8,7 @@ import { budgetRpcClient } from "./budget-service";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { managedAgentFinalText, managedAgentRevisionEvidence } from "./managed-agent-result";
 import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope";
+import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
 import { managedPublicPriceEnabled, managedPublicPriceLookup, publicPriceContract, publicPriceTool, readManagedPublicPrices } from "./managed-public-price-search";
 import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, readQuoteContextForAgent } from "./assistant-quote-context";
 import type { BudgetScope } from "./sync-status";
@@ -95,6 +96,7 @@ async function acknowledgeSubmission(scope: BudgetScope, chatId: string, id: str
 }
 
 export async function startManagedChat(scope: BudgetScope, input: Input, files: Files) {
+  if (!await assistantAdmissionOpen()) return "unavailable" as const;
   const rpc = budgetRpcClient();
   if (input.replaceTurnId) {
     if (files.length > 0) return "invalid" as const;
@@ -113,7 +115,14 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
   const descriptors = files.map(({ name, kind, path }) => ({ name, kind, path }));
   let submitting = false;
   const needsUpload = sessionId !== null;
+  const mayDispatch = () => managedTurnMayDispatch(scope, input.chatId, input.turnId);
+  const retire = async () => {
+    await requestManagedCleanup(scope, input.chatId, input.turnId);
+    await fail(scope, input.chatId, input.turnId, null, "cancelled");
+    return "expired" as const;
+  };
   try {
+    if (!await mayDispatch()) return retire();
     if (!sessionId) {
       const created = await provider("/sessions", { body: {
         agent: { model: process.env.BUDGET_ASSISTANT_MODEL?.trim() || "gpt-6.1-terra", reasoning: { effort: process.env.BUDGET_ASSISTANT_REASONING_EFFORT?.trim() || "high" }, instructions:
@@ -121,7 +130,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
           ...managedTools() },
         environment: { type: "openai_hosted", container_size: "small", network: { access: "disabled" },
           ...(files.length ? { files: files.map(({ path, type, data }) => ({ path, type, data })) } : {}) },
-        expires_after: { anchor: "last_active_at", minutes: 1440 }, spend_control: { limit: 150 }, metadata: { chat: input.chatId }, stream: false,
+        expires_after: { anchor: "last_active_at", minutes: 1440 }, spend_control: { limit: 150 }, metadata: { chat: input.chatId, admission: input.turnId }, stream: false,
       } });
       const value = z.object({ id: providerId, environment: z.object({ id: providerId }) }).parse(await created.json());
       sessionId = value.id;
@@ -131,11 +140,14 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
       if (bind.error || bind.data !== true) throw new Error("Could not bind managed session");
     }
     if (!environmentId) throw new Error("Missing environment");
-    // Use request-scoped paths; file names are display data, never paths.
+    // A cold hosted environment requires initial files at creation. Follow-ups
+    // use the already registered environment and request-scoped paths.
     for (const { path, type, data } of needsUpload ? files : []) {
+      if (!await mayDispatch()) return retire();
       const result = await provider(`/environments/${environmentId}/files`, { body: { path, type, data } });
       await result.body?.cancel();
     }
+    if (!await mayDispatch()) return retire();
     submitting = true;
     const response = await provider(`/sessions/${sessionId}/events`, { key: input.turnId, body: { events: [{ type: "agent.session.input.message",
       input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify({
@@ -170,6 +182,10 @@ async function dispatchRevision(scope: BudgetScope, chatId: string, pending: z.i
   }
   schema ??= z.toJSONSchema(managedEdit, { unrepresentable: "any" });
   try {
+    if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
+      await requestManagedCleanup(scope, chatId, pending.id);
+      return fail(scope, chatId, pending.id, null, "cancelled");
+    }
     const response = await provider(`/sessions/${sessionId}/events`, { key: pending.id, body: { events: [{ type: "agent.session.input.message",
       input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify({
         serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(),
@@ -201,6 +217,10 @@ function decodeManagedReply(raw: string, revisionToken?: string | null) {
 
 async function completeBudget(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, providerTurn: string, raw: string) {
   const parsed = decodeManagedReply(raw, pending.revision_token);
+  if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
+    await requestManagedCleanup(scope, chatId, pending.id);
+    return fail(scope, chatId, pending.id, null, "cancelled");
+  }
   if (!parsed) return fail(scope, chatId, pending.id, providerTurn, "incomplete");
   if (containsCodeArtifact(parsed)) return finish(scope, chatId, pending, providerTurn, managedScopeMessage(pending.locale));
   const { message, edit } = parsed;
@@ -264,6 +284,7 @@ async function handleRequiredTool(scope: BudgetScope, chatId: string, id: string
   if (!actions.length) return "waiting" as const; // The session summary can lag the turn state.
   const action = actions.map((raw) => requiredAction.safeParse(raw).data).find((row) => row?.turn_id === providerTurn);
   if (!action) return "unsupported" as const;
+  if (!await managedTurnMayDispatch(scope, chatId, id)) return "waiting" as const;
   const result = action.name === quoteContextTool.name && assistantQuoteContextEnabled()
     ? await readQuoteContextForAgent(scope, action.arguments)
     : await managedPublicPriceLookup(scope, chatId, id, action);
@@ -272,6 +293,7 @@ async function handleRequiredTool(scope: BudgetScope, chatId: string, id: string
     const active = requiredAction.safeParse(raw).data;
     return active?.turn_id === providerTurn && active.call_id === action.call_id;
   })) return "waiting" as const;
+  if (!await managedTurnMayDispatch(scope, chatId, id)) return "waiting" as const;
   try {
     const prefix = action.name === quoteContextTool.name ? "context" : "price";
     const response = await provider(`${path}/events`, { key: `${prefix}-${action.turn_id}-${action.call_id}`.slice(0, 256), body: { events: [{
@@ -284,6 +306,10 @@ async function handleRequiredTool(scope: BudgetScope, chatId: string, id: string
 }
 
 async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null) {
+  if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
+    await requestManagedCleanup(scope, chatId, pending.id);
+    return fail(scope, chatId, pending.id, null, "cancelled");
+  }
   if (Date.now() - Date.parse(pending.created_at) > (sessionId ? 30 * 60_000 : 90_000)) {
     return fail(scope, chatId, pending.id, null, sessionId ? "timed_out" : "dispatch_failed");
   }

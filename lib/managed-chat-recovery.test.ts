@@ -23,9 +23,11 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-function mockTurn(extra: Record<string, unknown> = {}) {
+function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
   let row = { ...pending(), ...extra };
   rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === "managed_turn_may_dispatch") return { data: mayDispatch };
+    if (name === "request_managed_turn_cleanup") return { data: true };
     if (name === "claim_managed_agent_recovery") return { data: [{ ...scope, chatId: chat, turnId: turn, token }] };
     if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: "environment", turns: [row] } };
     if (name === "fail_managed_agent_turn") {
@@ -42,6 +44,12 @@ function mockTurn(extra: Record<string, unknown> = {}) {
 }
 
 describe("durable reconciliation", () => {
+  it("marks an invalidated job cancelled and queues its remote session without reading provider output", async () => {
+    mockTurn({}, false);
+    expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "cancelled" });
+    expect(rpc).toHaveBeenCalledWith("request_managed_turn_cleanup", expect.objectContaining({ p_chat_id: chat, p_turn_id: turn }));
+    expect(provider).not.toHaveBeenCalled();
+  });
   it("fails a job removed from the invitation list without reading chat or calling the provider", async () => {
     mockTurn();
     vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", "");

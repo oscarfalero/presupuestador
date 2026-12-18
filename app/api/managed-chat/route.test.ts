@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 
 const chat = vi.hoisted(() => ({ enabled: vi.fn(), access: vi.fn(), list: vi.fn(), read: vi.fn(), start: vi.fn() }));
@@ -17,7 +17,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   chat.enabled.mockReturnValue(true);
   chat.access.mockResolvedValue(true);
+  vi.stubEnv("MANAGED_CHAT_ORIGINALS", undefined);
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("managed chat route", () => {
   it("fails closed when disabled or not authorized, without looking up receipts", async () => {
@@ -49,6 +51,24 @@ describe("managed chat route", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ status: "stream_unavailable" });
     expect(chat.read).not.toHaveBeenCalled();
+  });
+
+  it("does not admit an attached original unless explicitly enabled", async () => {
+    chat.list.mockResolvedValue([]);
+    const list = await GET(new Request(url, { headers }));
+    expect(await list.json()).toEqual({ chats: [], attachments: false });
+    const body = new FormData();
+    body.set("chatId", chatId);
+    body.set("turnId", jobId);
+    body.set("message", "Revisa este presupuesto");
+    body.set("locale", "es");
+    body.set("files", new File(["fixture"], "fixture.pdf", { type: "application/pdf" }));
+    const response = await POST(new Request(url, { method: "POST", headers: { ...headers, Origin: origin }, body }));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ status: "attachments_disabled" });
+    expect(chat.start).not.toHaveBeenCalled();
+    vi.stubEnv("MANAGED_CHAT_ORIGINALS", "1");
+    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: true });
   });
 
   it("rejects explicit programming requests before validating originals or starting a turn", async () => {
