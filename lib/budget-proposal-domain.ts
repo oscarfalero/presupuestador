@@ -44,8 +44,12 @@ const setItemBreakdown = z.strictObject({
     labor: z.strictObject({ hours: amount, ratePerHour: amount }), otherCost: amount, notes: title,
   }),
 });
-// Only the managed assistant accepts this operation; historical proposal inputs are unchanged.
-export const managedProposalOperations = z.array(z.union([operation, setItemBreakdown])).min(1).max(100);
+// Managed-only edits; historical proposal inputs are unchanged.
+export const managedProposalOperations = z.array(z.union([operation, setItemBreakdown,
+  z.strictObject({ op: z.literal("move_item"), id: budgetIdSchema, toChapterId: budgetIdSchema }),
+  z.strictObject({ op: z.literal("delete_item"), id: budgetIdSchema }),
+  z.strictObject({ op: z.literal("delete_empty_chapter"), id: budgetIdSchema }),
+])).min(1).max(100);
 type ManagedProposalRequest = Omit<Extract<ProposalRequest, { kind: "create" }>, "operations"> & { operations: z.infer<typeof managedProposalOperations> } |
   Omit<Extract<ProposalRequest, { kind: "update" }>, "operations"> & { operations: z.infer<typeof managedProposalOperations> };
 
@@ -66,8 +70,16 @@ export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: s
   const document = before ? { ...before } : createBudget({ id: budgetId, ivaPct: 0 });
   const chapters = new Map(document.chapters.map((row) => [row.id, row]));
   const items = new Map(document.items.map((row) => [row.id, row]));
-  const counts = new Map<string, number>();
-  for (const item of items.values()) counts.set(item.chapterId, (counts.get(item.chapterId) ?? 0) + 1);
+  const nextItemOrders = new Map<string, number>();
+  for (const item of items.values()) nextItemOrders.set(item.chapterId, Math.max(item.order + 1, nextItemOrders.get(item.chapterId) ?? 0));
+  const appendItemOrder = (chapterId: string) => {
+    const next = nextItemOrders.get(chapterId) ?? 0;
+    nextItemOrders.set(chapterId, next + 1);
+    return next;
+  };
+  let nextChapterOrder = chapters.size;
+  const deletedItems = new Set<string>();
+  const deletedChapters = new Set<string>();
   let vatPending = !before || before.ivaPending === true;
   const pendingQuantities = new Set<string>();
   const pendingPrices = new Set<string>();
@@ -85,8 +97,8 @@ export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: s
         break;
       }
       case "add_chapter":
-        if (chapters.has(operation.id)) throw new InvalidBudgetMutation("Chapter ID already exists");
-        chapters.set(operation.id, { id: operation.id, title: operation.title, order: chapters.size });
+        if (chapters.has(operation.id) || deletedChapters.has(operation.id)) throw new InvalidBudgetMutation("Chapter ID already used");
+        chapters.set(operation.id, { id: operation.id, title: operation.title, order: nextChapterOrder++ });
         break;
       case "rename_chapter": {
         const chapter = chapters.get(operation.id);
@@ -96,9 +108,8 @@ export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: s
       }
       case "add_item": {
         const { id, chapterId, title, description, um, quantity, price } = operation;
-        if (!chapters.has(chapterId) || items.has(id)) throw new InvalidBudgetMutation("Unknown chapter or duplicate item ID");
-        const order = counts.get(chapterId) ?? 0;
-        counts.set(chapterId, order + 1);
+        if (!chapters.has(chapterId) || items.has(id) || deletedItems.has(id)) throw new InvalidBudgetMutation("Unknown chapter or duplicate item ID");
+        const order = appendItemOrder(chapterId);
         items.set(id, { id, chapterId, order, code: "", title, description, um, quantity: quantity ?? 0, price: price ?? 0 });
         if (quantity === null) pendingQuantities.add(id);
         if (price === null) pendingPrices.add(id);
@@ -123,6 +134,28 @@ export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: s
         }
         items.set(item.id, { ...item, ...fields, quantity: quantity === undefined ? item.quantity : quantity ?? 0,
           price: price === undefined ? item.price : price ?? 0 });
+        break;
+      }
+      case "move_item": {
+        const item = items.get(operation.id);
+        if (!before || !item || !chapters.has(operation.toChapterId)) throw new InvalidBudgetMutation("Invalid item move");
+        if (item.chapterId !== operation.toChapterId) items.set(item.id, {
+          ...item, chapterId: operation.toChapterId, order: appendItemOrder(operation.toChapterId),
+        });
+        break;
+      }
+      case "delete_item": {
+        if (!before || !items.delete(operation.id)) throw new InvalidBudgetMutation("Unknown item to remove");
+        deletedItems.add(operation.id);
+        breakdownPrices.delete(operation.id);
+        break;
+      }
+      case "delete_empty_chapter": {
+        if (!before || !chapters.has(operation.id)) throw new InvalidBudgetMutation("Unknown chapter to remove");
+        if ([...items.values()].some((item) => item.chapterId === operation.id)) throw new InvalidBudgetMutation("Cannot remove a non-empty chapter");
+        chapters.delete(operation.id);
+        deletedChapters.add(operation.id);
+        break;
       }
     }
   }
@@ -163,7 +196,9 @@ export function prepareBudgetProposal(input: ManagedProposalRequest, budgetId: s
     for (const row of newRows) {
       const previous = old.get(row.id) ?? null;
       if (JSON.stringify(previous) !== JSON.stringify(row)) changes.push({ entity, id: row.id, before: previous, after: row });
+      old.delete(row.id);
     }
+    for (const [id, row] of old) changes.push({ entity, id, before: row, after: null });
   }
   if (!changes.length) throw new InvalidBudgetMutation("Proposal does not change the budget");
   const previous = before ? totals(before) : null;

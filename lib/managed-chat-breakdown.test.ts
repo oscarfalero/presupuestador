@@ -65,6 +65,53 @@ describe("agent's private unit-price breakdown", () => {
       "test-budget", confirmed.document)).toThrow("Incomplete breakdown cannot replace a confirmed price");
   });
 
+  it("consolidates supply and installation into one priced item without counting installation twice", () => {
+    const sourceUrl = "https://shop.example.test/p/toallero";
+    const breakdown = { materials: [{ id: "material", description: "Toallero", quantity: 1, price: 90.13, sourceLabel: "Precio neto", sourceUrl }],
+      labor: { hours: 0, ratePerHour: 0 }, otherCost: 20, notes: "Suministro." };
+    const rail = { ...item, title: "Toallero", um: "ud", quantity: 1 };
+    const installChapter = { op: "add_chapter", id: "install", title: "Instalación" };
+    const install = { ...rail, id: "install-item", chapterId: "install", title: "Instalación del toallero" };
+    const crew = { hours: 3, ratePerHour: 64 };
+    const saved = prepareManagedBudget(quote(rail, { ...detail, breakdown }, installChapter, install,
+      { ...detail, id: "install-item", breakdown: { materials: [], labor: crew, otherCost: 0, notes: "Oficial y ayudante." } }), "test-budget");
+    const consolidated = prepareManagedBudget({ kind: "update", budgetId: "test-budget", baseVersion: 2, operations: [
+      { ...detail, breakdown: { ...breakdown, labor: crew } },
+      { op: "delete_item", id: "install-item" },
+      { op: "delete_empty_chapter", id: "install" },
+    ] }, "test-budget", saved.document);
+    expect(consolidated.document.chapters.map(({ id }) => id)).toEqual(["finishes"]);
+    expect(consolidated.document.items).toMatchObject([{ id: "paint", price: 302.13, code: "1.1", breakdown: { ...breakdown, labor: crew } }]);
+    expect(consolidated.review.totals).toMatchObject({ before: { subtotal: 302.13 }, after: { subtotal: 302.13 }, totalDelta: 0 });
+    expect(consolidated.review.changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entity: "item", id: "install-item", after: null }),
+      expect.objectContaining({ entity: "chapter", id: "install", after: null }),
+    ]));
+    expect(saved.document.items).toHaveLength(2);
+    expect(consolidated.document.ivaPending).toBe(true);
+  });
+
+  it("moves an item with its breakdown and only allows removing an empty chapter", () => {
+    const secondChapter = { op: "add_chapter", id: "general", title: "General" };
+    const existing = { ...item, id: "existing", chapterId: "general" };
+    const before = prepareManagedBudget(quote(item, detail, secondChapter, existing), "test-budget").document;
+    const edit = (operations: unknown[]) => {
+      const parsed = managedReply.parse({ message: "Cambio", edit: { kind: "update", operations } }).edit;
+      if (parsed?.kind !== "update") throw new Error("Expected an update");
+      return prepareManagedBudget({ ...parsed, budgetId: "test-budget", baseVersion: 1 }, "test-budget", before);
+    };
+    expect(() => edit([{ op: "delete_empty_chapter", id: "finishes" }])).toThrow("Cannot remove a non-empty chapter");
+    expect(() => edit([{ op: "move_item", id: "paint", toChapterId: "missing" }])).toThrow("Invalid item move");
+    expect(() => edit([{ op: "delete_item", id: "missing" }])).toThrow("Unknown item to remove");
+    const moved = edit([{ op: "move_item", id: "paint", toChapterId: "general" }, { op: "delete_empty_chapter", id: "finishes" }]);
+    expect(moved.document.items).toMatchObject([{ id: "existing", code: "1.1" },
+      { id: "paint", chapterId: "general", code: "1.2", price: 12.5, quantity: 20, breakdown: detail.breakdown }]);
+    expect(before.items[0].chapterId).toBe("finishes");
+    for (const op of ["move_item", "delete_item", "delete_empty_chapter"]) {
+      expect(proposalOperations.safeParse([{ op, id: "paint", ...(op === "move_item" ? { toChapterId: "general" } : {}) }]).success).toBe(false);
+    }
+  });
+
   it("keeps existing manual details when only quantity changes", () => {
     const first = prepareManagedBudget(quote(item, detail), "test-budget");
     const next = prepareManagedBudget({ kind: "update", budgetId: "test-budget", baseVersion: 1,

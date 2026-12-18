@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readManagedChat } from "./managed-chat";
+import { readManagedChat, startManagedChat } from "./managed-chat";
 import { recoverManagedChats } from "./managed-chat-recovery";
 
 const rpc = vi.hoisted(() => vi.fn());
@@ -28,6 +28,8 @@ function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
   rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "managed_turn_may_dispatch") return { data: mayDispatch };
     if (name === "request_managed_turn_cleanup") return { data: true };
+    if (name === "claim_managed_price_lookup") return { data: { status: "ready", result: [] } };
+    if (name === "read_managed_company_preference") return { data: { status: "ok", text: null } };
     if (name === "claim_managed_agent_recovery") return { data: [{ ...scope, chatId: chat, turnId: turn, token }] };
     if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: "environment", turns: [row] } };
     if (name === "fail_managed_agent_turn") {
@@ -42,6 +44,22 @@ function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
     throw new Error(`Unexpected RPC ${name}`);
   });
 }
+
+it.each([null, "session"])("requires Spanish replies in new and existing sessions (%s), even with English UI", async (sessionId) => {
+  const request = "Quote a bathroom in English.";
+  rpc.mockImplementation(async (name: string) => {
+    if (name === "begin_managed_agent_turn") return { data: { status: "started", sessionId, environmentId: sessionId ? "environment" : null } };
+    if (["assistant_admission_open", "managed_turn_may_dispatch", "bind_managed_agent_session", "ack_managed_agent_submission"].includes(name)) return { data: true };
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+  if (!sessionId) provider.mockResolvedValueOnce(Response.json({ id: "session", environment: { id: "environment" } }));
+  provider.mockResolvedValueOnce(new Response(null, { status: 202 }));
+  await expect(startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "en", message: request }, [])).resolves.toBe("started");
+  if (!sessionId) expect(JSON.parse(provider.mock.calls[0][1].body).agent.instructions).toContain("Always write the user-facing reply and generated quote text");
+  const contents = JSON.parse(provider.mock.calls.at(-1)![1].body).events[0].input[0].content;
+  expect(JSON.parse(contents[0].text)).toMatchObject({ replyLanguage: "es", serverContract: { replyLanguageRule: expect.stringContaining("in Spanish") } });
+  expect(contents[1].text).toBe(request);
+});
 
 describe("durable reconciliation", () => {
   it("marks an invalidated job cancelled and queues its remote session without reading provider output", async () => {
@@ -107,6 +125,51 @@ describe("durable reconciliation", () => {
     expect(JSON.stringify(result)).not.toContain("SCOPE-CHECK-OK");
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_budget_navigation");
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
+  });
+
+  it("saves the net cost from a native web reference without fetching the supplier or looking for a receipt", async () => {
+    mockTurn();
+    vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
+    vi.stubEnv("MANAGED_PUBLIC_PRICE_SEARCH", "1");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321");
+    const sourceUrl = "https://shop.example.test/p/toallero";
+    const notes = "109,06 € IVA incluido / 1,21 = 90,13 € sin IVA por unidad. Solo suministro.";
+    const answer = { message: "Referencia de precio con IVA convertida a neto.", edit: { kind: "create", operations: [
+      { op: "add_chapter", id: "bath", title: "Baño" },
+      { op: "add_item", id: "rail", chapterId: "bath", title: "Toallero", description: "Suministro", um: "ud", quantity: 1, price: null },
+      { op: "set_item_breakdown", id: "rail", priceStatus: "calculated", breakdown: { notes, materials: [{ id: "cost", description: "Toallero", quantity: 1,
+        price: 90.13, sourceLabel: "Precio publicado 109,06 € IVA incluido", sourceUrl }], labor: { hours: 0, ratePerHour: 0 }, otherCost: 0 } },
+    ] } };
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "final_answer", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(answer) }] }] }));
+    await readManagedChat(scope, chat);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: "create", p_document: expect.objectContaining({
+      ivaPending: true, items: [expect.objectContaining({ price: 90.13, breakdown: expect.objectContaining({ notes,
+        materials: [expect.objectContaining({ sourceUrl, price: 90.13 })],
+      }) })],
+    }) }));
+  });
+
+  it("answers the full research and context round rather than replaying only the first pending tool", async () => {
+    mockTurn();
+    vi.stubEnv("MANAGED_PUBLIC_PRICE_SEARCH", "1");
+    vi.stubEnv("MANAGED_QUOTE_CONTEXT", "1");
+    const actions = [
+      { type: "function_call", turn_id: "current", call_id: "price_call", name: "look_up_public_material_price", arguments: { product: "tile_adhesive_25kg" } },
+      { type: "function_call", turn_id: "current", call_id: "context_call", name: "read_quote_context", arguments: { topic: "labor" } },
+    ];
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "waiting" }] }))
+      .mockResolvedValueOnce(Response.json({ required_actions: actions }))
+      .mockResolvedValueOnce(Response.json({ required_actions: [...actions].reverse() }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }));
+    await readManagedChat(scope, chat);
+    expect(JSON.parse(provider.mock.calls[3][1].body).events).toEqual([
+      { type: "agent.session.input.tool_result", turn_id: "current", call_id: "context_call", success: true, output: '{"entry":null}' },
+      { type: "agent.session.input.tool_result", turn_id: "current", call_id: "price_call", success: true, output: '{"candidates":[]}' },
+    ]);
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
   });
 
   it("discards final text from before the steering input and saves only a matching revision", async () => {
