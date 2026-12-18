@@ -11,7 +11,7 @@ import { isSameOrigin } from "../../../lib/web-request";
 export const maxDuration = 180;
 
 const uuid = z.uuid();
-const attachmentsEnabled = () => process.env.MANAGED_CHAT_ORIGINALS === "1" && !managedNativeWebEnabled();
+const attachmentsEnabled = (accountId: string) => process.env.MANAGED_CHAT_ORIGINALS === "1" && !managedNativeWebEnabled(accountId);
 const headers = { "Cache-Control": "private, no-store" };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
 
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     const chat = query.get("chat");
     // A cached client may still ask for deltas. Never proxy unvalidated provider text.
     if (query.has("stream")) return json({ status: "stream_unavailable" }, 410);
-    if (chat === null) return json({ chats: await listManagedChats(scope), attachments: attachmentsEnabled() });
+    if (chat === null) return json({ chats: await listManagedChats(scope), attachments: attachmentsEnabled(scope.accountId) });
     if (!uuid.safeParse(chat).success) return json({ status: "invalid" }, 400);
     const turns = await readManagedChat(scope, chat);
     return turns ? json({ turns }) : json({ status: "not_found" }, 404);
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const attachments = form.getAll("files");
     if (!parsed.success || (parsed.data.replaceTurnId && attachments.length) || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
     if (isExplicitCodeRequest(parsed.data.message)) return json({ status: "outside_scope" }, 422);
-    if (attachments.length && !attachmentsEnabled()) return json({ status: "attachments_disabled" }, 403);
+    if (attachments.length && !attachmentsEnabled(scope.accountId)) return json({ status: "attachments_disabled" }, 403);
     const files = await managedChatFiles(attachments as File[], parsed.data.turnId);
     const status = await startManagedChat(scope, parsed.data, files);
     // A configured recovery worker replaces this best-effort fallback.

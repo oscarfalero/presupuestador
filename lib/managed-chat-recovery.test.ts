@@ -29,6 +29,7 @@ function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
     if (name === "managed_turn_may_dispatch") return { data: mayDispatch };
     if (name === "request_managed_turn_cleanup") return { data: true };
     if (name === "claim_managed_price_lookup") return { data: { status: "ready", result: [] } };
+    if (name === "read_managed_price_evidence") return { data: { searched: false, candidates: [] } };
     if (name === "read_managed_company_preference") return { data: { status: "ok", text: null } };
     if (name === "claim_managed_agent_recovery") return { data: [{ ...scope, chatId: chat, turnId: turn, token }] };
     if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: "environment", turns: [row] } };
@@ -53,12 +54,42 @@ it.each([null, "session"])("requires Spanish replies in new and existing session
     throw new Error(`Unexpected RPC ${name}`);
   });
   if (!sessionId) provider.mockResolvedValueOnce(Response.json({ id: "session", environment: { id: "environment" } }));
+  else provider.mockResolvedValueOnce(Response.json({ agent: { tools: [] } }));
   provider.mockResolvedValueOnce(new Response(null, { status: 202 }));
   await expect(startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "en", message: request }, [])).resolves.toBe("started");
   if (!sessionId) expect(JSON.parse(provider.mock.calls[0][1].body).agent.instructions).toContain("Always write the user-facing reply and generated quote text");
   const contents = JSON.parse(provider.mock.calls.at(-1)![1].body).events[0].input[0].content;
   expect(JSON.parse(contents[0].text)).toMatchObject({ replyLanguage: "es", serverContract: { replyLanguageRule: expect.stringContaining("in Spanish") } });
   expect(contents[1].text).toBe(request);
+});
+
+it.each(["new", "legacy", "disabled"])("keeps the web mode bound to the session during rollout (%s)", async (scenario) => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
+  vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNT", scope.accountId);
+  vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", scenario === "disabled" ? "0" : "1");
+  vi.stubEnv("MANAGED_PUBLIC_PRICE_SEARCH", "1");
+  const sessionId = scenario === "new" ? null : "session";
+  rpc.mockImplementation(async (name: string) => {
+    if (name === "begin_managed_agent_turn") return { data: { status: "started", sessionId, environmentId: sessionId ? "environment" : null } };
+    if (["assistant_admission_open", "managed_turn_may_dispatch", "bind_managed_agent_session", "ack_managed_agent_submission", "request_managed_turn_cleanup", "fail_managed_agent_turn"].includes(name)) return { data: true };
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+  const agent = { tools: [{ type: scenario === "legacy" ? "function" : "web_search" }] };
+  provider.mockResolvedValueOnce(Response.json({ id: "session", environment: { id: "environment" }, agent }));
+  provider.mockResolvedValueOnce(new Response(null, { status: 202 }));
+  const result = await startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "es", message: "Cotizá materiales" }, []);
+  if (scenario === "disabled") {
+    expect(result).toBe("expired");
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("request_managed_turn_cleanup", expect.objectContaining({ p_chat_id: chat }));
+    return;
+  }
+  expect(result).toBe("started");
+  if (scenario === "new") expect(JSON.parse(provider.mock.calls[0][1].body).agent.tools).toContainEqual({ type: "web_search", mode: "live" });
+  const contents = JSON.parse(provider.mock.calls[1][1].body).events[0].input[0].content;
+  expect(JSON.parse(contents[0].text).serverContract.publicPricing).toContain(scenario === "new" ? "live web search" : "look_up_public_material_price");
 });
 
 describe("durable reconciliation", () => {
@@ -127,7 +158,7 @@ describe("durable reconciliation", () => {
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
   });
 
-  it("saves the net cost from a native web reference without fetching the supplier or looking for a receipt", async () => {
+  it("saves the net cost from a native web reference without fetching the supplier or requiring a receipt", async () => {
     mockTurn();
     vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
     vi.stubEnv("MANAGED_PUBLIC_PRICE_SEARCH", "1");
