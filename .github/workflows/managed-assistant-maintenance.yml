@@ -1,0 +1,50 @@
+name: Managed assistant maintenance
+
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: managed-assistant-production-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [recover, lifecycle]
+    steps:
+      - name: Call the production machine endpoint
+        env:
+          RECOVERY_SECRET: ${{ secrets.MANAGED_CHAT_RECOVERY_SECRET }}
+          MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RECOVERY_SECRET" =~ ^[0-9a-f]{64}$ ]]; then
+            printf '%s\n' 'A dedicated 32-byte hexadecimal worker secret must be configured.' >&2
+            exit 1
+          fi
+          url='https://presupuestador-online.vercel.app/api/internal/managed-chat-recovery'
+          if [[ "$MODE" == lifecycle ]]; then url+='?lifecycle=1'; fi
+          printf 'header = "Authorization: Bearer %s"\n' "$RECOVERY_SECRET" | \
+            curl --config - --silent --show-error --fail --max-time 65 -X POST "$url" | \
+            jq -e --arg mode "$MODE" '
+              select((.claimed | type) == "number" and (.deferred | type) == "number")
+              | {claimed, deferred} + (
+                  if $mode == "lifecycle" then {verified, repeated, overdue: .local.overdue}
+                  else {} end
+                )
+              | if $mode == "lifecycle" and ((.repeated | type) != "number" or (.overdue | type) != "number") then
+                  error("Lifecycle counts missing")
+                elif $mode == "lifecycle" and (.repeated > 0 or .overdue > 0) then
+                  error("Lifecycle cleanup requires operator review")
+                else . end
+            '
