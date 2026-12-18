@@ -1,0 +1,10 @@
+Sparkles (U+2728) from Animated Noto Emoji, © Google LLC.
+Project: https://googlefonts.github.io/noto-emoji-animation/
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+sparkles-animated.webp: resized and re-encoded from
+https://fonts.gstatic.com/s/e/notoemoji/latest/2728/512.webp
+
+sparkles-static.png: resized from
+https://fonts.gstatic.com/s/e/notoemoji/latest/2728/512.png
