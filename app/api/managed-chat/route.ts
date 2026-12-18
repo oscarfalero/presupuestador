@@ -4,13 +4,14 @@ import { z } from "zod";
 import { AttachmentInputError } from "../../../lib/attachment-file";
 import { managedChatFiles, managedMaxTotalBytes } from "../../../lib/managed-chat-files";
 import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat } from "../../../lib/managed-chat";
+import { managedNativeWebEnabled } from "../../../lib/managed-native-web";
 import { isExplicitCodeRequest } from "../../../lib/managed-chat-scope";
 import { isSameOrigin } from "../../../lib/web-request";
 
 export const maxDuration = 180;
 
 const uuid = z.uuid();
-const attachmentsEnabled = () => process.env.MANAGED_CHAT_ORIGINALS === "1";
+const attachmentsEnabled = () => process.env.MANAGED_CHAT_ORIGINALS === "1" && !managedNativeWebEnabled();
 const headers = { "Cache-Control": "private, no-store" };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
 

@@ -49,6 +49,12 @@ In **Account → Preferences**, edit the predefined hourly rate and instructions
 
 The separate pilot API `/api/assistant-quote-context` is only for optional VAT (`ratePercent`), markup (`markupOnCostPercent`), and personal presentation (`detail`). Archived or expired values are unavailable to new tool reads. Changing or clearing an entry does not delete older tool responses from provider history.
 
+## Rehearse open web research
+
+On the isolated development server with synthetic data only, set `MANAGED_NATIVE_WEB_SEARCH=1` and `MANAGED_PUBLIC_PRICE_SEARCH=0`. Start a **new chat**: the Agents API configures tools when the session is created. No database migration is needed. Original uploads are disabled in this mode. This flag is ignored in production and with non-loopback Supabase URLs. Model instructions not to include private data in queries are not a privacy boundary.
+
+Ask for an editable quote for a fictional 5 m² bathroom renovation with standard finishes. Include a detail outside the legacy price catalogue, such as a chrome hydraulic towel radiator, without telling the assistant to search. Check the provider's turn items for `web_search_call` and the saved budget for the result. The request remains verbatim; the model chooses all query terms, products and public websites. For a price published with VAT, check that the model saves the net cost when it can determine the supplier's rate and records the gross amount, rate, calculation and product link privately. The app does not fetch supplier pages or require a receipt in native web mode. It still validates edits, calculates totals and preserves version checks. Published product prices do not establish shipping, availability or the job's VAT. Production keeps its existing tool until this change is approved for real data.
+
 ## Rehearse navigation from the managed chat
 
 On the isolated pilot, apply `0017_managed_budget_navigation.sql` and run `supabase/checks/managed_budget_navigation.sql`. From **Account → Preferences**, ask the chat to create a fictional budget. Verify the editor opens after saving, and that the conversation stays open. Ask to open an existing budget by a unique name, then edit it without repeating the name. Use two names sharing a fragment to verify the assistant asks for clarification and does not navigate. Old replies and background or conflicted drafts never trigger auto-navigation; use the budget link if automatic navigation was deferred.

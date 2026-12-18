@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -8,6 +9,7 @@ import type { ManagedTurnFailure } from "@/lib/managed-chat";
 import { managedNavigationTarget } from "@/lib/managed-navigation";
 import { useBudgetStore } from "@/lib/store";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
+import { AssistantReplyText } from "./AssistantReplyText";
 
 const endpoint = "/api/managed-chat";
 const limits = { file: 2_500_000, total: 3_500_000, count: 3 };
@@ -17,9 +19,20 @@ type Turn = { id: string; message: string; files: { name: string }[]; state: "pe
   reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
+const headerButton = "grid size-11 shrink-0 place-items-center rounded-lg hover:bg-zinc-100 aria-expanded:bg-zinc-100 dark:hover:bg-zinc-800 dark:aria-expanded:bg-zinc-800";
+const iconPaths = {
+  new: "M12 5v14M5 12h14",
+  conversations: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  send: "m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13",
+};
+function ChatIcon({ name }: { name: keyof typeof iconPaths }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+    <path d={iconPaths[name]} />
+  </svg>;
+}
 const copy = {
-  es: { assistant: "Asistente", close: "Plegar asistente", fresh: "Nuevo chat", recent: "Conversaciones recientes", current: "Conversación nueva", input: "Mensaje para el asistente", send: "Enviar", upload: "Adjuntar archivos", remove: "Quitar", intro: "¿Qué quieres presupuestar?", hint: "Puedes pedir un presupuesto completo o un cambio en el que tienes abierto.", working: "El agente está trabajando…", failed: "No se pudo completar ese encargo. No se guardaron cambios.", saved: "Versión guardada", view: "Abrir presupuesto", conflict: "El presupuesto cambió entretanto. No sobrescribí nada.", rejected: "El cambio no se guardó.", error: "No se pudo confirmar el envío. El mensaje se conservó; revisa el chat antes de reenviarlo.", limit: "Hay demasiados encargos en curso o se alcanzó el límite. Inténtalo más tarde.", size: "Puedes adjuntar hasta 3 archivos de 2,5 MB cada uno (3,5 MB en total).", type: "Elige PDF, Excel (.xlsx) o fotos JPEG/PNG.", expired: "La sesión ya no está disponible. Inicia un chat nuevo.", connection: "No se pudo consultar el avance. Se volverá a intentar." },
-  en: { assistant: "Assistant", close: "Minimize assistant", fresh: "New chat", recent: "Recent conversations", current: "New conversation", input: "Message to the assistant", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
+  es: { assistant: "Agente", close: "Plegar agente", fresh: "Nuevo chat", recent: "Conversaciones", empty: "Todavía no hay conversaciones.", input: "Mensaje para el agente", send: "Enviar", upload: "Adjuntar archivos", remove: "Quitar", intro: "¿Qué quieres presupuestar?", hint: "Puedes pedir un presupuesto completo o un cambio en el que tienes abierto.", working: "El agente está trabajando…", failed: "No se pudo completar ese encargo. No se guardaron cambios.", saved: "Versión guardada", view: "Abrir presupuesto", conflict: "El presupuesto cambió entretanto. No sobrescribí nada.", rejected: "El cambio no se guardó.", error: "No se pudo confirmar el envío. El mensaje se conservó; revisa el chat antes de reenviarlo.", limit: "Hay demasiados encargos en curso o se alcanzó el límite. Inténtalo más tarde.", size: "Puedes adjuntar hasta 3 archivos de 2,5 MB cada uno (3,5 MB en total).", type: "Elige PDF, Excel (.xlsx) o fotos JPEG/PNG.", expired: "La sesión ya no está disponible. Inicia un chat nuevo.", connection: "No se pudo consultar el avance. Se volverá a intentar." },
+  en: { assistant: "Agente", close: "Minimize agent", fresh: "New chat", recent: "Conversations", empty: "No conversations yet.", input: "Message to the agent", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
 };
 
 const attachmentsDisabledCopy = {
@@ -81,6 +94,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
+  const conversationToggle = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const reported = useRef(new Set<string>());
@@ -90,6 +104,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<Chat[]>([]);
+  const [showConversations, setShowConversations] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
@@ -234,23 +249,36 @@ function Session({ scope }: { scope: BudgetScope }) {
   return <>
     {eligible && !open && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id}
       onClick={() => { dialog.current?.show(); setOpen(true); composer.current?.focus(); }}
-      className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 min-h-11 rounded-full bg-zinc-900 px-4 text-sm font-medium text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900">{t.assistant}</button>}
-    <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => { setOpen(false); requestAnimationFrame(() => launcher.current?.focus()); }}
-      onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing) dialog.current?.close(); }}
+      className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex min-h-11 items-center gap-2 rounded-full bg-zinc-900 px-4 text-sm font-medium text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900"><span aria-hidden="true">🧠</span>{t.assistant}</button>}
+    <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => { setOpen(false); setShowConversations(false); requestAnimationFrame(() => launcher.current?.focus()); }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        if (!showConversations) { dialog.current?.close(); return; }
+        event.preventDefault();
+        setShowConversations(false);
+        conversationToggle.current?.focus();
+      }}
       className="fixed inset-auto right-3 bottom-[max(.75rem,env(safe-area-inset-bottom))] z-50 m-0 h-[min(34rem,calc(100dvh-1.5rem))] max-h-none w-[min(26rem,calc(100%-1.5rem))] max-w-none flex-col overflow-hidden rounded-2xl bg-white text-zinc-950 shadow-[0_12px_42px_-14px_#0005] open:flex dark:bg-zinc-900 dark:text-zinc-100 sm:right-6 sm:bottom-6">
       <header className="shrink-0 border-b border-zinc-200 px-4 py-1 dark:border-zinc-700">
-        <div className="flex min-h-12 items-center gap-3">
-          <h2 id={`${id}-title`} className="mr-auto text-sm font-semibold">{t.assistant}</h2>
-          <button type="button" className="min-h-11 text-sm font-medium underline underline-offset-4" onClick={() => { setSelected(crypto.randomUUID()); composer.current?.focus(); }}>{t.fresh}</button>
-          <button type="button" className="grid size-11 place-items-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label={t.close} onClick={() => dialog.current?.close()}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-5" aria-hidden="true"><path d="M6 12h12" /></svg>
+        <div className="flex min-h-12 items-center gap-1">
+          <h2 id={`${id}-title`} className="mr-auto flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true">🧠</span>{t.assistant}</h2>
+          <button type="button" className={headerButton} aria-label={t.fresh} title={t.fresh}
+            onClick={() => { setSelected(crypto.randomUUID()); setShowConversations(false); composer.current?.focus(); }}><ChatIcon name="new" /></button>
+          <button ref={conversationToggle} type="button" className={headerButton} aria-label={t.recent} title={t.recent}
+            aria-expanded={showConversations} aria-controls={`${id}-conversations`} onClick={() => setShowConversations((visible) => !visible)}><ChatIcon name="conversations" /></button>
+          <button type="button" className={headerButton} aria-label={t.close} title={t.close} onClick={() => dialog.current?.close()}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="size-5" aria-hidden="true"><path d="M6 12h12" /></svg>
           </button>
         </div>
-        {chats.length > 0 && <select aria-label={t.recent} value={selected ?? ""} onChange={(event) => setSelected(event.target.value)}
-          className="mb-1 min-h-9 w-full rounded-md border border-zinc-300 bg-transparent px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900">
-          {selected && !chats.some((chat) => chat.id === selected) && <option value={selected}>{t.current}</option>}
-          {chats.map((chat) => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
-        </select>}
+        <section id={`${id}-conversations`} hidden={!showConversations} aria-labelledby={`${id}-conversations-title`} className="mb-2 rounded-lg border border-zinc-200 p-1 text-sm dark:border-zinc-700">
+          <h3 id={`${id}-conversations-title`} className="px-2 pt-1 pb-1 font-semibold">{t.recent}</h3>
+          {chats.length === 0 ? <p className="px-2 pb-2 text-zinc-600 dark:text-zinc-300">{t.empty}</p> :
+            <ul className="max-h-[min(9rem,25dvh)] overflow-auto overscroll-contain">
+              {chats.map((chat) => <li key={chat.id}><button type="button" aria-current={chat.id === selected ? "true" : undefined}
+                className="min-h-11 w-full rounded-md px-2 py-1 text-left [overflow-wrap:anywhere] hover:bg-zinc-100 aria-[current=true]:bg-zinc-100 aria-[current=true]:font-medium dark:hover:bg-zinc-800 dark:aria-[current=true]:bg-zinc-800"
+                onClick={() => { setSelected(chat.id); setShowConversations(false); conversationToggle.current?.focus(); }}>{chat.title}</button></li>)}
+            </ul>}
+        </section>
         {activeName && <p className="mb-1 truncate text-xs text-zinc-600 dark:text-zinc-300">{locale === "es" ? "Presupuesto abierto" : "Open budget"}: {activeName}</p>}
       </header>
       <div ref={log} className="min-h-0 flex-1 space-y-4 overflow-auto overscroll-contain px-4 py-4 text-sm leading-relaxed" aria-label={t.recent}>
@@ -263,7 +291,7 @@ function Session({ scope }: { scope: BudgetScope }) {
             {turn.files.length > 0 && <p className="mt-1 text-xs text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-400">{turn.files.map((file) => file.name).join(" · ")}</p>}
           </div>
           {turn.reply && <div className="pr-4">
-            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.reply.message}</p>
+            <AssistantReplyText message={turn.reply.message} />
             {turn.reply.writeStatus === "conflict" && <p>{t.conflict}</p>}
             {turn.reply.writeStatus === "rejected" && <p>{t.rejected}</p>}
             {destination && <p className="mt-1 font-medium">{turn.reply.version ? `${t.saved} ${turn.reply.version}. ` : ""}<Link href={destination} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
@@ -280,7 +308,13 @@ function Session({ scope }: { scope: BudgetScope }) {
       </div>
       <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-700">
         <div role="status">
-          {working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300"><span aria-hidden="true" className="size-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" />{t.working}</p>}
+          {open && working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+            <picture className="shrink-0">
+              <source media="(prefers-reduced-motion: no-preference)" type="image/webp" srcSet="/noto-emoji/sparkles-animated.webp" />
+              <Image src="/noto-emoji/sparkles-static.png" alt="" width={20} height={20} unoptimized />
+            </picture>
+            {t.working}
+          </p>}
           {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
         </div>
         {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
@@ -288,7 +322,7 @@ function Session({ scope }: { scope: BudgetScope }) {
           {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`}>
             <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
               className="min-h-8 max-w-56 truncate rounded-md bg-zinc-100 px-2 text-xs dark:bg-zinc-800">{file.name} ×</button></li>)}</ul>}
-          <div className="flex items-end gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 dark:border-zinc-700 dark:bg-zinc-800/60">
+          <div className="flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 dark:border-zinc-700 dark:bg-zinc-800/60">
             {attachmentsEnabled && <label title={t.upload} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md focus-within:ring-2 focus-within:ring-zinc-500">
               <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
                 onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
@@ -304,7 +338,8 @@ function Session({ scope }: { scope: BudgetScope }) {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
               }} className="min-w-0 flex-1 resize-none rounded-md bg-transparent p-2 text-base" />
-            <button type="submit" disabled={(working && !replaceTurnId) || !draft.message.trim()} className="min-h-11 shrink-0 rounded-lg bg-zinc-900 px-2.5 text-sm font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900">{t.send}</button>
+            <button type="submit" aria-label={t.send} title={t.send} disabled={(working && !replaceTurnId) || !draft.message.trim()}
+              className="grid size-11 shrink-0 place-items-center rounded-lg bg-zinc-900 text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"><ChatIcon name="send" /></button>
           </div>
         </form>
       </div>
