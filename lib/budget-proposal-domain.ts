@@ -40,7 +40,7 @@ const setItemBreakdown = z.strictObject({
   applyToPrice: z.boolean().optional(),
   breakdown: z.strictObject({
     materials: z.array(z.strictObject({ id: budgetIdSchema, description: title, quantity: amount, price: amount,
-      sourceLabel: title, sourceUrl: sourceUrl.optional(), webPriceId: z.uuid().optional() })).max(40),
+      sourceLabel: title, sourceUrl: sourceUrl.optional() })).max(40),
     labor: z.strictObject({ hours: amount, ratePerHour: amount }), otherCost: amount, notes: title,
   }),
 });

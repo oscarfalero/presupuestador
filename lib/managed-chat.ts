@@ -4,13 +4,12 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { assistantAccess } from "./budget-assistant";
 import { restoreBudgetItem } from "./budget-assistant-edits";
-import { managedBreakdownContract, ManagedBreakdownMismatch, ManagedPriceMismatch, managedBudgetContext, managedEdit, managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
+import { managedBreakdownContract, ManagedBreakdownMismatch, managedBudgetContext, managedEdit, managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
 import { budgetRpcClient } from "./budget-service";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { managedAgentFinalText, managedAgentRevisionEvidence } from "./managed-agent-result";
 import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope";
 import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
-import { managedPublicPriceEnabled, managedPublicPriceLookup, publicPriceContract, publicPriceTool, readManagedPublicPrices } from "./managed-public-price-search";
 import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, readQuoteContextForAgent } from "./assistant-quote-context";
 import { managedNativeWebEnabled, nativeWebContract, nativeWebTool } from "./managed-native-web";
 import type { BudgetScope } from "./sync-status";
@@ -29,20 +28,20 @@ const turn = z.object({ id: turnId, message: z.string(), files: z.array(z.object
 const thread = z.object({ status: z.literal("ok"), sessionId: providerId.nullable(), environmentId: providerId.nullable(), turns: z.array(turn) });
 const modelTurns = z.object({ data: z.array(z.object({ id: providerId, subagent_id: z.string().nullish(), status: z.string(),
   completed_at: z.number().nullish() })) });
+const retiredPriceTool = "look_up_public_material_price";
 const requiredAction = z.object({ type: z.literal("function_call"), turn_id: providerId, call_id: providerId,
-  name: z.enum([publicPriceTool.name, quoteContextTool.name]), arguments: z.unknown() });
+  name: z.literal(quoteContextTool.name), arguments: z.unknown() });
 const requiredActions = z.object({ required_actions: z.array(z.unknown()).nullish() });
-const priceContract = (nativeWeb: boolean) => nativeWeb ? nativeWebContract : managedPublicPriceEnabled() ? publicPriceContract : undefined;
 const spanishReply = "Always write the user-facing reply and generated quote text, including questions, in Spanish regardless of the interface or request language. Preserve proper names, source titles and fixed JSON keys as written.";
 const messageInput = (request: string, { serverContract, ...context }: { serverContract: object; [key: string]: unknown }) => [{ role: "user", content: [
   { type: "input_text", text: JSON.stringify({ ...context, serverContract: { ...serverContract, replyLanguageRule: spanishReply }, replyLanguage: "es" }) },
   { type: "input_text", text: request },
 ] }];
-const completeQuoteContract = "For a full estimate, take ownership of the work: identify scope and dependent work, consult relevant company defaults without being asked, follow the current public pricing policy, and prepare an editable quote when the intent is clear. Group work according to the user's scope and the existing quote. Supply and installation can have different evidence in the same item breakdown; different sources alone do not justify separate chapters or items. A supplied floor area is not a measured wall area. Keep missing quantities, costs and VAT explicitly pending. State assumptions and ask only questions that materially change the job. Continue independent research before asking; don't pretend to know the answer. Where enough is known to save a provisional estimate, clearly identify the missing inputs without implying the subtotal is a final total. On follow-up, preserve applicable work and only change what the user clarifies.";
+const completeQuoteContract = "For a full estimate, take ownership of the work: identify scope and dependent work, consult relevant company defaults without being asked, follow the current public pricing policy, and prepare an editable quote when the intent is clear. Group work according to the user's scope and the existing quote. Supply and installation can have different evidence in the same item breakdown; different sources alone do not justify separate chapters or items. A supplied floor area is not a measured wall area. Keep missing quantities, costs and VAT explicitly pending. State assumptions and ask only questions that materially change the job. Research independently before asking when the pricing policy calls for it; don't pretend to know the answer. Where enough is known to save a provisional estimate, clearly identify the missing inputs without implying the subtotal is a final total. On follow-up, preserve applicable work and only change what the user clarifies.";
 const contextContract = () => assistantQuoteContextEnabled() ? quoteContextContract : undefined;
 const navigationContract = 'When the current user asks to open, switch to or work on a named existing budget instead of the current open budget, use open_budget with the exact identifying phrase from their request (only the name or client, no URL or ID). If the target is missing, ask for its name. For a requested edit to a different budget, open it first without edits; the user can then request the change. Never pick an implicitly referenced older budget from history. Use the open budget by default for edits and create a separate budget when requested.';
 function managedTools(nativeWeb: boolean) {
-  const tools = [...(nativeWeb ? [nativeWebTool] : managedPublicPriceEnabled() ? [publicPriceTool] : []),
+  const tools = [...(nativeWeb ? [nativeWebTool] : []),
     ...(assistantQuoteContextEnabled() ? [quoteContextTool] : [])];
   return tools.length ? { tools: [...tools, { type: "programmatic_tool_calling", enabled: false }] } : {};
 }
@@ -74,10 +73,11 @@ async function provider(path: string, opts: { body?: unknown; key?: string } = {
 }
 
 // A session's tools are fixed at creation; toggling the rollout must not change its contract.
-async function sessionUsesNativeWeb(sessionId: string) {
+async function sessionWebMode(sessionId: string) {
   const response = await provider(`/sessions/${sessionId}`);
-  const { agent } = z.object({ agent: z.object({ tools: z.array(z.object({ type: z.string(), mode: z.string().nullish() })).nullish() }) }).parse(await response.json());
-  return agent.tools?.some(({ type, mode }) => type === "web_search" && mode !== "disabled") ?? false;
+  const { agent } = z.object({ agent: z.object({ tools: z.array(z.object({ type: z.string(), mode: z.string().nullish(), name: z.string().nullish() })).nullish() }) }).parse(await response.json());
+  if (agent.tools?.some(({ type, name }) => type === "function" && name === retiredPriceTool)) return "retired";
+  return agent.tools?.some(({ type, mode }) => type === "web_search" && mode !== "disabled") ? "native" : "none";
 }
 
 async function getThread(scope: BudgetScope, chatId: string) {
@@ -104,6 +104,11 @@ async function fail(scope: BudgetScope, chatId: string, id: string, providerTurn
   const { error } = await budgetRpcClient().rpc("fail_managed_agent_turn", { ...args(scope), p_chat_id: chatId, p_turn_id: id,
     p_provider_turn: providerTurn, p_failure_code: code });
   if (error) throw error;
+}
+
+async function retirePriceSession(scope: BudgetScope, chatId: string, turnId: string) {
+  await requestManagedCleanup(scope, chatId, turnId);
+  await fail(scope, chatId, turnId, null, "session_expired");
 }
 
 async function acknowledgeSubmission(scope: BudgetScope, chatId: string, id: string, token: string | null = null) {
@@ -140,7 +145,12 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
   try {
     if (!await mayDispatch()) return retire();
     const nativeAllowed = managedNativeWebEnabled(scope.accountId);
-    const nativeWeb = sessionId ? await sessionUsesNativeWeb(sessionId) : nativeAllowed;
+    const mode = sessionId ? await sessionWebMode(sessionId) : nativeAllowed ? "native" : "none";
+    if (mode === "retired") {
+      await retirePriceSession(scope, input.chatId, input.turnId);
+      return "expired" as const;
+    }
+    const nativeWeb = mode === "native";
     if (nativeWeb && (!nativeAllowed || files.length > 0)) return retire();
     if (!sessionId) {
       const created = await provider("/sessions", { body: {
@@ -170,7 +180,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     submitting = true;
     const response = await provider(`/sessions/${sessionId}/events`, { key: input.turnId, body: { events: [{ type: "agent.session.input.message",
       input: messageInput(input.message, {
-        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(nativeWeb), quoteContext: contextContract(), completeQuote: completeQuoteContract, navigation: navigationContract },
+        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: nativeWeb ? nativeWebContract : undefined, quoteContext: contextContract(), completeQuote: completeQuoteContract, navigation: navigationContract },
         suppliedFiles: descriptors, openBudget: projected,
       }),
     }] } });
@@ -201,14 +211,16 @@ async function dispatchRevision(scope: BudgetScope, chatId: string, pending: z.i
   }
   schema ??= z.toJSONSchema(managedEdit, { unrepresentable: "any" });
   try {
-    const nativeWeb = await sessionUsesNativeWeb(sessionId);
+    const mode = await sessionWebMode(sessionId);
+    if (mode === "retired") return retirePriceSession(scope, chatId, pending.id);
+    const nativeWeb = mode === "native";
     if ((nativeWeb && !managedNativeWebEnabled(scope.accountId)) || !await managedTurnMayDispatch(scope, chatId, pending.id)) {
       await requestManagedCleanup(scope, chatId, pending.id);
       return fail(scope, chatId, pending.id, null, "cancelled");
     }
     const response = await provider(`/sessions/${sessionId}/events`, { key: pending.id, body: { events: [{ type: "agent.session.input.message",
       input: messageInput(pending.message, {
-        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: priceContract(nativeWeb),
+        serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: nativeWeb ? nativeWebContract : undefined,
           quoteContext: contextContract(), completeQuote: completeQuoteContract, navigation: navigationContract, revisionToken: pending.revision_token,
           revisedReply: 'This replaces previous instructions where they conflict. Keep applicable original context and workspace files. A revised answer is accepted only with the revisionToken in this contract. The final JSON has exactly three fields: message, edit, revisionToken. Copy the revisionToken verbatim even for read-only answers. Never report a previous answer as final.' },
         openBudget: managedBudgetContext(document),
@@ -235,12 +247,20 @@ function decodeManagedReply(raw: string, revisionToken?: string | null) {
   return managedReply.safeParse(json).data;
 }
 
-async function completeBudget(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, providerTurn: string, raw: string) {
+async function completeBudget(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string, providerTurn: string, raw: string) {
   const parsed = decodeManagedReply(raw, pending.revision_token);
   if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
     await requestManagedCleanup(scope, chatId, pending.id);
     return fail(scope, chatId, pending.id, null, "cancelled");
   }
+  // An in-flight legacy turn cannot write using the retired receipt policy.
+  let mode;
+  try { mode = await sessionWebMode(sessionId); }
+  catch (error) {
+    if (error instanceof ManagedHttpError && error.status === 404) return fail(scope, chatId, pending.id, null, "session_expired");
+    throw error;
+  }
+  if (mode === "retired") return retirePriceSession(scope, chatId, pending.id);
   if (!parsed) return fail(scope, chatId, pending.id, providerTurn, "incomplete");
   if (containsCodeArtifact(parsed)) return finish(scope, chatId, pending, providerTurn, managedScopeMessage(pending.locale));
   const { message, edit } = parsed;
@@ -252,11 +272,8 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
     return;
   }
   try {
-    // Native web calls do not produce legacy receipts. Honor any existing receipt policy for legacy turns.
-    const pricing = managedPublicPriceEnabled() && edit.kind !== "restore_item"
-      ? await readManagedPublicPrices(scope, chatId, providerTurn) : undefined;
     if (edit.kind === "create") {
-      const { document } = prepareManagedBudget(edit, pending.id, undefined, pricing);
+      const { document } = prepareManagedBudget(edit, pending.id);
       return await finish(scope, chatId, pending, providerTurn, message, "create", document);
     }
     if (!pending.budget_id || pending.budget_version === null) throw new InvalidBudgetMutation("Missing bound budget");
@@ -274,13 +291,11 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
       const restored = restoreBudgetItem(data.document, pending.budget_id, edit.itemId, revision.data.item);
       return await finish(scope, chatId, pending, providerTurn, message, restored ? "update" : null, restored);
     }
-    const { document } = prepareManagedBudget({ ...edit, budgetId: pending.budget_id, baseVersion: pending.budget_version }, pending.budget_id, data.document, pricing);
+    const { document } = prepareManagedBudget({ ...edit, budgetId: pending.budget_id, baseVersion: pending.budget_version }, pending.budget_id, data.document);
     return await finish(scope, chatId, pending, providerTurn, message, "update", document);
   } catch (error) {
     if (!(error instanceof InvalidBudgetMutation)) throw error;
-    const message = error instanceof ManagedPriceMismatch ? (pending.locale === "es" ?
-      "No pude respaldar ese precio público sin IVA. No guardé cambios." :
-      "I could not support that public price before VAT. No changes were saved.") : error instanceof ManagedBreakdownMismatch ? (pending.locale === "es" ?
+    const message = error instanceof ManagedBreakdownMismatch ? (pending.locale === "es" ?
       "El desglose interno falta o no suma el precio unitario. No guardé cambios." :
       "The internal breakdown is missing or does not add up to the unit price. No changes were saved.") :
       (pending.locale === "es" ? "El resultado no se pudo aplicar. No guardé cambios." : "I could not apply the result. No changes were saved.");
@@ -302,7 +317,14 @@ export async function readManagedChat(scope: BudgetScope, chatId: string, expect
 
 async function handleRequiredTools(scope: BudgetScope, chatId: string, id: string, path: string, providerTurn: string) {
   const session = () => provider(path).then(async (response) => requiredActions.parse(await response.json()).required_actions ?? []);
-  const batch = z.array(requiredAction).max(12).safeParse(await session()).data;
+  const pending = await session();
+  const retiredAction = z.object({ name: z.literal(retiredPriceTool), turn_id: z.literal(providerTurn) });
+  if (pending.some((action) => retiredAction.safeParse(action).success)) {
+    await retirePriceSession(scope, chatId, id);
+    return "retired" as const;
+  }
+  if (!assistantQuoteContextEnabled()) return "unsupported" as const;
+  const batch = z.array(requiredAction).max(12).safeParse(pending).data;
   if (!batch || batch.some((action) => action.turn_id !== providerTurn)) return "unsupported" as const;
   if (!batch.length) return "waiting" as const; // The summary can lag the turn state.
   if (new Set(batch.map((action) => action.call_id)).size !== batch.length) return "unsupported" as const;
@@ -310,13 +332,8 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
   batch.sort((a, b) => a.call_id < b.call_id ? -1 : 1);
   if (!await managedTurnMayDispatch(scope, chatId, id)) return "waiting" as const;
 
-  // Sessions can list a whole round of actions until the round is answered. Don't
-  // repeatedly send the first result and leave the other calls waiting. SQL caps
-  // and deduplicates paid searches even when several callbacks run concurrently.
-  const results = await Promise.all(batch.map((action) => action.name === quoteContextTool.name && assistantQuoteContextEnabled()
-    ? readQuoteContextForAgent(scope, action.arguments)
-    : managedPublicPriceLookup(scope, chatId, id, action)));
-  if (results.some((result) => !result)) return "waiting" as const;
+  // Send all outstanding context results in one stable batch.
+  const results = await Promise.all(batch.map((action) => readQuoteContextForAgent(scope, action.arguments)));
   const current = z.array(requiredAction).max(12).safeParse(await session()).data;
   const callKeys = (actions: typeof batch) => actions.map(({ turn_id, call_id, name }) => `${turn_id}:${call_id}:${name}`).sort().join("\n");
   const keys = callKeys(batch);
@@ -353,8 +370,10 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
   }
   const latest = list.data.find((item) => item.subagent_id == null);
   if (!latest || latest.id === pending.provider_previous_turn) return;
-  if (latest.status === "waiting" && (managedPublicPriceEnabled() || assistantQuoteContextEnabled()) &&
-    await handleRequiredTools(scope, chatId, pending.id, path, latest.id) === "waiting") return;
+  if (latest.status === "waiting") {
+    const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id);
+    if (result !== "unsupported") return;
+  }
   if (pending.revision_token && pending.submitted_at) {
     if (!["completed", "failed", "cancelled", "waiting"].includes(latest.status)) return;
     let evidence;
@@ -362,7 +381,7 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
     catch (error) { if (!(error instanceof ManagedHttpError) || error.status !== 404) throw error; }
     if (evidence?.received) {
       if (latest.status === "completed" && decodeManagedReply(evidence.final, pending.revision_token)) {
-        return completeBudget(scope, chatId, pending, latest.id, evidence.final);
+        return completeBudget(scope, chatId, pending, sessionId, latest.id, evidence.final);
       }
       if (latest.status === "failed") return fail(scope, chatId, pending.id, latest.id, "model_failed");
       if (latest.status === "cancelled") return fail(scope, chatId, pending.id, latest.id, "cancelled");
@@ -379,7 +398,7 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
       let raw = "";
       try { raw = managedAgentFinalText(await (await provider(`${path}/turns/${latest.id}/items?limit=100&order=desc`)).json()); }
       catch (error) { if (!(error instanceof ManagedHttpError) || error.status !== 404) throw error; }
-      if (raw) return completeBudget(scope, chatId, pending, latest.id, raw);
+      if (raw) return completeBudget(scope, chatId, pending, sessionId, latest.id, raw);
       // A completion can arrive before its final item is queryable. Allow the provider to catch up.
       if (latest.completed_at != null && Date.now() - latest.completed_at * 1000 > 40_000) {
         return fail(scope, chatId, pending.id, latest.id, "incomplete");
