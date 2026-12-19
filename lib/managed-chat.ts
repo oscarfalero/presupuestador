@@ -12,7 +12,7 @@ import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope"
 import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
 import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, readQuoteContextForAgent } from "./assistant-quote-context";
 import { managedNativeWebEnabled, nativeWebContract, nativeWebTool } from "./managed-native-web";
-import { isolatedModel, isolatedPriceContract, isolatedResearchTool, managedIsolatedResearchEnabled, originalsPriceContract, researchPublicMaterialSpecs } from "./managed-isolated-research";
+import { isolatedModel, isolatedPriceContract, isolatedResearchTool, managedHostedOriginalsBetaEnabled, managedIsolatedResearchEnabled, originalsPriceContract, researchPublicMaterialSpecs } from "./managed-isolated-research";
 import type { BudgetScope } from "./sync-status";
 import type { managedChatFiles } from "./managed-chat-files";
 
@@ -35,7 +35,7 @@ const requiredAction = z.object({ type: z.literal("function_call"), turn_id: pro
 const requiredActions = z.object({ required_actions: z.array(z.unknown()).nullish() });
 type WebMode = "native" | "isolated" | "retired" | "none";
 const pricingContract = (mode: WebMode) => mode === "native" ? nativeWebContract : mode === "isolated" ? isolatedPriceContract : undefined;
-const originalsContract = (mode: WebMode) => mode !== "native" && process.env.MANAGED_CHAT_ORIGINALS === "1" ? originalsPriceContract : undefined;
+const originalsContract = (mode: WebMode) => mode === "isolated" || (mode === "none" && process.env.MANAGED_CHAT_ORIGINALS === "1") ? originalsPriceContract : undefined;
 const spanishReply = "Always write the user-facing reply and generated quote text, including questions, in Spanish regardless of the interface or request language. Preserve proper names, source titles and fixed JSON keys as written.";
 const messageInput = (request: string, { serverContract, ...context }: { serverContract: object; [key: string]: unknown }) => [{ role: "user", content: [
   { type: "input_text", text: JSON.stringify({ ...context, serverContract: { ...serverContract, replyLanguageRule: spanishReply }, replyLanguage: "es" }) },
@@ -128,6 +128,8 @@ async function acknowledgeSubmission(scope: BudgetScope, chatId: string, id: str
 
 export async function startManagedChat(scope: BudgetScope, input: Input, files: Files) {
   if (!await assistantAdmissionOpen()) return "unavailable" as const;
+  const hostedOriginals = managedHostedOriginalsBetaEnabled(scope.accountId);
+  if (hostedOriginals && files.length && await getThread(scope, input.chatId)) return "attachments_new_chat" as const;
   const rpc = budgetRpcClient();
   if (input.replaceTurnId) {
     if (files.length > 0) return "invalid" as const;
@@ -156,7 +158,8 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     if (!await mayDispatch()) return retire();
     const nativeAllowed = managedNativeWebEnabled(scope.accountId);
     const isolatedAllowed = managedIsolatedResearchEnabled(scope.accountId);
-    const mode = sessionId ? await sessionWebMode(sessionId) : nativeAllowed ? "native" : isolatedAllowed ? "isolated" : "none";
+    const mode = sessionId ? await sessionWebMode(sessionId) :
+      isolatedAllowed && (!hostedOriginals || files.length > 0) ? "isolated" : nativeAllowed ? "native" : "none";
     if (mode === "retired" || (mode === "isolated" && !isolatedAllowed)) {
       await retirePriceSession(scope, input.chatId, input.turnId);
       return "expired" as const;
@@ -312,11 +315,13 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
   }
 }
 
-export async function readManagedChat(scope: BudgetScope, chatId: string, expectedTurn?: string) {
+type ReconcileOptions = { leasedRecovery?: boolean; onHostedResearchWaiting?: () => void };
+
+export async function readManagedChat(scope: BudgetScope, chatId: string, expectedTurn?: string, options: ReconcileOptions = {}) {
   let chat = await getThread(scope, chatId);
   const pending = chat?.turns.find((row) => row.state === "pending" && (!expectedTurn || row.id === expectedTurn));
   if (pending) {
-    await reconcileManagedTurn(scope, chatId, pending, chat?.sessionId ?? null);
+    await reconcileManagedTurn(scope, chatId, pending, chat?.sessionId ?? null, options);
     chat = await getThread(scope, chatId);
   }
   return chat?.turns.map(({ id, locale, message, files, state, reply, failure_code, submitted_at, revision_of }) =>
@@ -324,7 +329,7 @@ export async function readManagedChat(scope: BudgetScope, chatId: string, expect
       failure: failure_code ?? null, canRevise: state === "pending" && Boolean(submitted_at), revising: Boolean(revision_of) })) ?? null;
 }
 
-async function handleRequiredTools(scope: BudgetScope, chatId: string, id: string, path: string, providerTurn: string) {
+async function handleRequiredTools(scope: BudgetScope, chatId: string, id: string, path: string, providerTurn: string, options: ReconcileOptions) {
   const session = () => provider(path).then((response) => response.json() as Promise<unknown>);
   const readActions = (value: unknown) => requiredActions.parse(value).required_actions ?? [];
   const snapshot = await session();
@@ -341,6 +346,11 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
   if (researching && (webMode(snapshot) !== "isolated" || !managedIsolatedResearchEnabled(scope.accountId))) {
     await retirePriceSession(scope, chatId, id);
     return "retired" as const;
+  }
+  // Foreground pollers must not duplicate a paid hosted lookup across instances.
+  if (researching && managedHostedOriginalsBetaEnabled(scope.accountId) && !options.leasedRecovery) {
+    options.onHostedResearchWaiting?.();
+    return "waiting" as const;
   }
   if (batch.some((action) => action.name === quoteContextTool.name) && !assistantQuoteContextEnabled()) return "unsupported" as const;
   if (new Set(batch.map((action) => action.call_id)).size !== batch.length) return "unsupported" as const;
@@ -373,7 +383,7 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
   return "waiting" as const;
 }
 
-async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null) {
+async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null, options: ReconcileOptions) {
   if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
     await requestManagedCleanup(scope, chatId, pending.id);
     return fail(scope, chatId, pending.id, null, "cancelled");
@@ -393,7 +403,7 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
   const latest = list.data.find((item) => item.subagent_id == null);
   if (!latest || latest.id === pending.provider_previous_turn) return;
   if (latest.status === "waiting") {
-    const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id);
+    const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id, options);
     if (result !== "unsupported") return;
   }
   if (pending.revision_token && pending.submitted_at) {

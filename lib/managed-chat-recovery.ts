@@ -17,7 +17,7 @@ export async function recoverManagedChats() {
     let state: "checked" | "deferred" = "checked";
     try {
       if (isAssistantAccountInvited(job.accountId)) {
-        await readManagedChat({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId);
+        await readManagedChat({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId, { leasedRecovery: true });
       } else {
         // A still-valid database membership does not override pilot revocation.
         await requestManagedCleanup({ accountId: job.accountId, userId: job.userId }, job.chatId, job.turnId);

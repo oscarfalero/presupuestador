@@ -3,9 +3,17 @@ import { z } from "zod";
 
 export const isolatedModel = { model: "gpt-6.1-terra", reasoning: { effort: "low" } } as const;
 
-// Synthetic QA only. The strict projection minimizes data, but cannot prove
-// that a model-generated product description contains no private information.
+// The hosted beta must match both the explicit originals opt-in and the
+// already approved native-search account. The global originals flag stays off.
+export function managedHostedOriginalsBetaEnabled(accountId: string) {
+  return process.env.NODE_ENV === "production" && process.env.VERCEL_ENV === "production" &&
+    process.env.MANAGED_CHAT_ORIGINALS === "0" && process.env.MANAGED_NATIVE_WEB_SEARCH === "1" &&
+    process.env.MANAGED_NATIVE_WEB_ACCOUNT?.trim() === accountId && process.env.MANAGED_ORIGINALS_BETA_ACCOUNT?.trim() === accountId;
+}
+
+// The projection minimizes data; it cannot prove that a product description is private-data-free.
 export function managedIsolatedResearchEnabled(accountId: string) {
+  if (managedHostedOriginalsBetaEnabled(accountId)) return true;
   return process.env.NODE_ENV === "development" && process.env.MANAGED_CHAT_ORIGINALS === "1" &&
     process.env.MANAGED_NATIVE_WEB_SEARCH !== "1" && process.env.MANAGED_ISOLATED_WEB_QA_ACCOUNT?.trim() === accountId &&
     /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
@@ -51,8 +59,8 @@ const urlKey = (value: string) => { const url = new URL(value); url.hash = ""; r
 const unavailable = { error: "Public price research is unavailable; leave unknown prices pending." } as const;
 
 type Result = z.infer<typeof evidence> | typeof unavailable | { error: string };
-// Deduplicate concurrent local pollers and replay identical results within the
-// turn lifetime. A real rollout requires a durable lease (not process memory).
+// Deduplicate retries in this process. Hosted beta invokes this only through
+// the leased recovery worker; this cache is not crash-safe result persistence.
 const localCalls = new Map<string, { input: string; expires: number; result: Promise<Result> }>();
 export function researchPublicMaterialSpecs(accountId: string, callId: string, value: unknown): Result | Promise<Result> {
   if (!managedIsolatedResearchEnabled(accountId)) return unavailable;
@@ -74,7 +82,7 @@ async function runResearch(input: string, count: number): Promise<Result> {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) return unavailable;
   const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", cache: "no-store", redirect: "error",
-    signal: AbortSignal.timeout(40_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(32_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ ...isolatedModel, store: false, max_output_tokens: 3000,
       tools: [{ type: "web_search", search_context_size: "medium", user_location: { type: "approximate", country: "ES" } }],
       include: ["web_search_call.action.sources"],
