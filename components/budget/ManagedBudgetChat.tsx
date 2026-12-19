@@ -35,6 +35,10 @@ const copy = {
   en: { assistant: "Agente", close: "Minimize agent", fresh: "New chat", recent: "Conversations", empty: "No conversations yet.", input: "Message to the agent", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
 };
 
+const attachmentsBetaCopy = {
+  es: { hint: "Beta de adjuntos: solo archivos ficticios o sin datos de clientes.", newChat: "Para adjuntar archivos, inicia un chat nuevo." },
+  en: { hint: "Attachment beta: use only fictitious files or files without client data.", newChat: "Start a new chat to attach files." },
+};
 const attachmentsDisabledCopy = {
   es: "No se admiten adjuntos en este piloto. Quita el archivo para enviar solo el texto.",
   en: "This pilot does not accept attachments. Remove the file to send just the text.",
@@ -102,6 +106,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const navigation = useRef<{ id: string; chat: string; from: string } | null>(null);
   const [available, setAvailable] = useState(false);
   const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
+  const [attachmentsNewChatOnly, setAttachmentsNewChatOnly] = useState(false);
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<Chat[]>([]);
   const [showConversations, setShowConversations] = useState(false);
@@ -109,7 +114,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [sending, setSending] = useState<Partial<Record<string, Turn>>>({});
-  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope" | "attachments_disabled">>>({});
+  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope" | "attachments_disabled" | "attachments_new_chat">>>({});
   const [offlineChat, setOfflineChat] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const draft = selected ? drafts[selected] ?? blank : blank;
@@ -117,6 +122,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const submitted = selected ? sending[selected] : undefined;
   const pending = turns.find((turn) => turn.state === "pending");
   const working = Boolean(submitted || pending);
+  const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !chats.some((chat) => chat.id === selected)));
   const replaceTurnId = !submitted && pending?.canRevise && !draft.files.length ? pending.id : undefined;
 
   useEffect(() => {
@@ -124,10 +130,11 @@ function Session({ scope }: { scope: BudgetScope }) {
     const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
     void fetch(endpoint, { headers, cache: "no-store", signal: controller.signal }).then(async (result) => {
       if (!result.ok) return;
-      const data = await result.json() as { chats: Chat[]; attachments?: boolean };
+      const data = await result.json() as { chats: Chat[]; attachments?: boolean; attachmentsNewChatOnly?: boolean };
       if (controller.signal.aborted) return;
       setChats(data.chats);
       setAttachmentsEnabled(data.attachments === true);
+      setAttachmentsNewChatOnly(data.attachmentsNewChatOnly === true);
       setSelected((value) => value ?? data.chats[0]?.id ?? crypto.randomUUID());
       setAvailable(true);
     }).catch(() => undefined);
@@ -222,7 +229,7 @@ function Session({ scope }: { scope: BudgetScope }) {
       if (!response.ok) {
         const { status } = await response.json() as { status?: string };
         if (status === "attachments_disabled") setAttachmentsEnabled(false);
-        const issue = status === "attachments_disabled" ? "attachments_disabled" : status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
+        const issue = status === "attachments_disabled" || status === "attachments_new_chat" ? status : status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
           status === "limited" || status === "busy" ? "limit" : "error";
         setNotices((value) => ({ ...value, [chat]: issue }));
         setDrafts((value) => value[chat] === blank ? { ...value, [chat]: draft } : value);
@@ -317,14 +324,15 @@ function Session({ scope }: { scope: BudgetScope }) {
           </p>}
           {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
         </div>
-        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
         <form onSubmit={(event) => void send(event)} className="space-y-2">
+          {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className="text-xs text-zinc-600 dark:text-zinc-300">{attachmentsBetaCopy[locale].hint}</p>}
           {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`}>
             <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
               className="min-h-8 max-w-56 truncate rounded-md bg-zinc-100 px-2 text-xs dark:bg-zinc-800">{file.name} ×</button></li>)}</ul>}
           <div className="flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 dark:border-zinc-700 dark:bg-zinc-800/60">
-            {attachmentsEnabled && <label title={t.upload} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md focus-within:ring-2 focus-within:ring-zinc-500">
-              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
+            {canAttach && <label title={t.upload} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md focus-within:ring-2 focus-within:ring-zinc-500">
+              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} aria-describedby={attachmentsNewChatOnly ? `${id}-attachments-hint` : undefined} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
                 onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
               <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m9 13 5-5a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l8-8" strokeLinecap="round" /></svg>
             </label>}
