@@ -61,6 +61,14 @@ To opt in the text-only Vercel Production pilot, set `MANAGED_NATIVE_WEB_SEARCH=
 
 To stop new native admissions, remove or disable `MANAGED_NATIVE_WEB_SEARCH` and redeploy. Existing native sessions refuse new messages and revisions when the gate is disabled; start a new chat to continue without public price research. For an immediate stop or to fence pending writes during rollback, pause the assistant with the documented database kill switch first.
 
+## Rehearse originals with isolated public research
+
+In development only, use the loopback Supabase stack and a designated synthetic account already admitted to managed chat. Set `MANAGED_CHAT_ORIGINALS=1`, `MANAGED_NATIVE_WEB_SEARCH=0`, and `MANAGED_ISOLATED_WEB_QA_ACCOUNT` to that account ID. Start a **new chat**. The private Terra `low` session receives the original bytes with sandbox networking disabled and no native `web_search`. Its only public research path is a separate Terra `low` request with a bounded list of product specifications and optional public supplier domains, not the file, open budget or chat history.
+
+Use a fictitious PDF or workbook containing a known measurement, an applicable price, an old price with unclear VAT, and a material without a price. Ask for a provisional saved quote. Check the editable measurement, source locator and applicable document price; the old price should remain reference-only until clarified. Check provider turn items: only the missing product should reach the research function, with no synthetic internal identifier. Confirm the saved quote independently. Turning off the experimental gate retires isolated sessions rather than switching them to native search.
+
+This path cannot be enabled in production. Free-text specifications can still carry private information; the allowlisted field shape and canary checks do not prove otherwise. The private step still sends originals to OpenAI. Before wider use, approve the provider data policy, resolve outbound query controls and durable call deduplication, and account for research spend separately from the Agents session.
+
 ## Rehearse navigation from the managed chat
 
 On the isolated pilot, apply `0017_managed_budget_navigation.sql` and run `supabase/checks/managed_budget_navigation.sql`. From **Account → Preferences**, ask the chat to create a fictional budget. Verify the editor opens after saving, and that the conversation stays open. Ask to open an existing budget by a unique name, then edit it without repeating the name. Use two names sharing a fragment to verify the assistant asks for clarification and does not navigate. Old replies and background or conflicted drafts never trigger auto-navigation; use the budget link if automatic navigation was deferred.
