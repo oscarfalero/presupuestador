@@ -2,7 +2,6 @@ import { z } from "zod";
 import { budgetIdSchema, budgetItemSchema, InvalidBudgetMutation } from "./budget-service-domain";
 import { managedProposalOperations, prepareBudgetProposal } from "./budget-proposal-domain";
 import { breakdownTotal, round2 } from "./calc";
-import { publicPriceLabel, type PublicPriceEvidence } from "./managed-price-evidence";
 
 export const managedEdit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("create"), operations: managedProposalOperations }),
@@ -28,27 +27,9 @@ export function managedBudgetContext(document: unknown) {
 }
 
 export class ManagedBreakdownMismatch extends InvalidBudgetMutation {}
-export class ManagedPriceMismatch extends InvalidBudgetMutation {}
 
-type PricingContext = { searched: boolean; candidates: PublicPriceEvidence[] };
-export function prepareManagedBudget(input: Parameters<typeof prepareBudgetProposal>[0], budgetId: string, saved?: unknown, pricing?: PricingContext) {
-  const references = new Map(pricing?.candidates.map((row) => [row.id, row]));
-  const operations = input.operations.map((op) => {
-    if (op.op !== "set_item_breakdown") return op;
-    const materials = op.breakdown.materials.map(({ webPriceId, ...row }) => {
-      if (!webPriceId) {
-        if (pricing?.searched && row.price > 0) throw new ManagedPriceMismatch("A material price from a research turn needs a public observation");
-        return row;
-      }
-      const evidence = references.get(webPriceId);
-      if (!evidence || evidence.vat !== "excluded" || row.quantity !== 1) {
-        throw new ManagedPriceMismatch("Price evidence missing, cannot confirm net VAT, or incompatible pack quantity");
-      }
-      return { ...row, price: evidence.price, sourceUrl: evidence.url, sourceLabel: publicPriceLabel(evidence) };
-    });
-    return { ...op, breakdown: { ...op.breakdown, materials } };
-  });
-  const prepared = prepareBudgetProposal({ ...input, operations }, budgetId, saved);
+export function prepareManagedBudget(input: Parameters<typeof prepareBudgetProposal>[0], budgetId: string, saved?: unknown) {
+  const prepared = prepareBudgetProposal(input, budgetId, saved);
   const changes = new Set<string>();
   const explained = new Set<string>();
   for (const op of input.operations) {
