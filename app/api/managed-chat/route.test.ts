@@ -76,10 +76,14 @@ describe("managed chat route", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
     vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
-    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNT", headers["X-Budget-Account"]);
-    vi.stubEnv("MANAGED_ORIGINALS_BETA_ACCOUNT", headers["X-Budget-Account"]);
+    const second = { ...headers, "X-Budget-Account": "f0000000-0000-4000-8000-000000000087" };
+    const pilotAccounts = `${headers["X-Budget-Account"]}, ${second["X-Budget-Account"]}`;
+    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", pilotAccounts);
+    vi.stubEnv("MANAGED_ORIGINALS_BETA_ACCOUNTS", pilotAccounts);
     chat.list.mockResolvedValue([]);
-    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: true, attachmentsNewChatOnly: true });
+    for (const admitted of [headers, second]) {
+      expect(await (await GET(new Request(url, { headers: admitted }))).json()).toEqual({ chats: [], attachments: true, attachmentsNewChatOnly: true });
+    }
     const other = { ...headers, "X-Budget-Account": "e0000000-0000-4000-8000-000000000087" };
     expect(await (await GET(new Request(url, { headers: other }))).json()).toEqual({ chats: [], attachments: false });
     const body = new FormData();
@@ -90,7 +94,7 @@ describe("managed chat route", () => {
     body.set("files", new File(["fixture"], "fixture.pdf", { type: "application/pdf" }));
     expect(await (await POST(new Request(url, { method: "POST", headers: { ...other, Origin: origin }, body }))).json()).toEqual({ status: "attachments_disabled" });
     expect(chat.start).not.toHaveBeenCalled();
-    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNT", other["X-Budget-Account"]);
+    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", other["X-Budget-Account"]);
     expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: false });
   });
 

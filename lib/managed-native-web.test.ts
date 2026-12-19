@@ -15,6 +15,7 @@ it("runs only against the synthetic database in development", () => {
 it("opts in only the named production account and only with originals disabled", () => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
+  vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", undefined);
   vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNT", "pilot");
   vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
   vi.stubEnv("VERCEL_ENV", "preview");
@@ -27,4 +28,19 @@ it("opts in only the named production account and only with originals disabled",
   vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
   vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "0");
   expect(managedNativeWebEnabled("pilot")).toBe(false);
+});
+
+it("uses explicit multi-account configuration and lets an empty list revoke the legacy default", () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
+  vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
+  vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNT", "old-account");
+  vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", " first-account, second-account ");
+  expect(managedNativeWebEnabled("first-account")).toBe(true);
+  expect(managedNativeWebEnabled("second-account")).toBe(true);
+  expect(managedNativeWebEnabled("old-account")).toBe(false);
+  expect(managedNativeWebEnabled("second")).toBe(false);
+  vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", "");
+  expect(managedNativeWebEnabled("old-account")).toBe(false);
 });
