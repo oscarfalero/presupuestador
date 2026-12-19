@@ -1,14 +1,15 @@
 import "server-only";
 import { z } from "zod";
+import { accountIsListed } from "./assistant-admission";
+import { managedNativeWebEnabled } from "./managed-native-web";
 
 export const isolatedModel = { model: "gpt-6.1-terra", reasoning: { effort: "low" } } as const;
 
 // The hosted beta must match both the explicit originals opt-in and the
 // already approved native-search account. The global originals flag stays off.
 export function managedHostedOriginalsBetaEnabled(accountId: string) {
-  return process.env.NODE_ENV === "production" && process.env.VERCEL_ENV === "production" &&
-    process.env.MANAGED_CHAT_ORIGINALS === "0" && process.env.MANAGED_NATIVE_WEB_SEARCH === "1" &&
-    process.env.MANAGED_NATIVE_WEB_ACCOUNT?.trim() === accountId && process.env.MANAGED_ORIGINALS_BETA_ACCOUNT?.trim() === accountId;
+  return process.env.NODE_ENV === "production" && managedNativeWebEnabled(accountId) &&
+    accountIsListed(accountId, process.env.MANAGED_ORIGINALS_BETA_ACCOUNTS ?? process.env.MANAGED_ORIGINALS_BETA_ACCOUNT);
 }
 
 // The projection minimizes data; it cannot prove that a product description is private-data-free.

@@ -1,12 +1,13 @@
 import "server-only";
+import { accountIsListed } from "./assistant-admission";
 
 // Model-generated queries are not structurally isolated from private context.
-// In production the separate text-only pilot is opt-in for one assistant account.
+// Production native search is opt-in per admitted assistant account.
 export function managedNativeWebEnabled(accountId: string) {
   if (process.env.MANAGED_NATIVE_WEB_SEARCH !== "1") return false;
   if (process.env.NODE_ENV !== "production") return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
   return process.env.VERCEL_ENV === "production" && process.env.MANAGED_CHAT_ORIGINALS === "0" &&
-    process.env.MANAGED_NATIVE_WEB_ACCOUNT?.trim() === accountId;
+    accountIsListed(accountId, process.env.MANAGED_NATIVE_WEB_ACCOUNTS ?? process.env.MANAGED_NATIVE_WEB_ACCOUNT);
 }
 export const nativeWebTool = { type: "web_search", mode: "live" } as const;
 export const nativeWebContract = [
