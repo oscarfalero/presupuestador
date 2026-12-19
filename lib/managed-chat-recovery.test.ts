@@ -63,7 +63,7 @@ it.each([null, "session"])("requires Spanish replies in new and existing session
   expect(contents[1].text).toBe(request);
 });
 
-it.each(["new", "legacy", "disabled"])("keeps the web mode bound to the session during rollout (%s)", async (scenario) => {
+it.each(["new", "existing", "legacy", "disabled"])("keeps the web mode bound to the session during rollout (%s)", async (scenario) => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
@@ -87,9 +87,23 @@ it.each(["new", "legacy", "disabled"])("keeps the web mode bound to the session 
     return;
   }
   expect(result).toBe("started");
-  if (scenario === "new") expect(JSON.parse(provider.mock.calls[0][1].body).agent.tools).toContainEqual({ type: "web_search", mode: "live" });
+  if (scenario === "new") {
+    const creation = JSON.parse(provider.mock.calls[0][1].body);
+    expect(creation.agent.tools.find((tool: { type: string }) => tool.type === "web_search")).toEqual({ type: "web_search", mode: "live" });
+    expect(creation.spend_control).toEqual({ limit: 150 });
+  }
   const contents = JSON.parse(provider.mock.calls[1][1].body).events[0].input[0].content;
-  expect(JSON.parse(contents[0].text).serverContract.publicPricing).toContain(scenario === "new" ? "live web search" : "look_up_public_material_price");
+  const pricing = JSON.parse(contents[0].text).serverContract.publicPricing;
+  if (scenario === "legacy") {
+    expect(pricing).toContain("look_up_public_material_price");
+    expect(pricing).not.toContain("first usable reference");
+  } else {
+    expect(pricing).toContain("read topic instructions for saved supplier preferences");
+    expect(pricing).toContain("look elsewhere for unresolved materials");
+    expect(pricing).toContain("Stop searching a material at the first usable reference");
+    expect(pricing).toContain("Continue with other materials as needed");
+    expect(pricing).toContain("quantity-only or labor-only edits without new research");
+  }
 });
 
 describe("durable reconciliation", () => {
@@ -158,17 +172,17 @@ describe("durable reconciliation", () => {
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
   });
 
-  it("saves the net cost from a native web reference without fetching the supplier or requiring a receipt", async () => {
+  it.each(["calculated", "pending"])("saves a native net price with a %s breakdown without fetching the supplier or requiring a receipt", async (priceStatus) => {
     mockTurn();
     vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
     vi.stubEnv("MANAGED_PUBLIC_PRICE_SEARCH", "1");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321");
     const sourceUrl = "https://shop.example.test/p/toallero";
-    const notes = "109,06 € IVA incluido / 1,21 = 90,13 € sin IVA por unidad. Solo suministro.";
+    const notes = `109,06 € IVA incluido / 1,21 = 90,13 € sin IVA por unidad. ${priceStatus === "pending" ? "Instalación pendiente." : "Solo suministro."}`;
     const answer = { message: "Referencia de precio con IVA convertida a neto.", edit: { kind: "create", operations: [
       { op: "add_chapter", id: "bath", title: "Baño" },
       { op: "add_item", id: "rail", chapterId: "bath", title: "Toallero", description: "Suministro", um: "ud", quantity: 1, price: null },
-      { op: "set_item_breakdown", id: "rail", priceStatus: "calculated", breakdown: { notes, materials: [{ id: "cost", description: "Toallero", quantity: 1,
+      { op: "set_item_breakdown", id: "rail", priceStatus, breakdown: { notes, materials: [{ id: "cost", description: "Toallero", quantity: 1,
         price: 90.13, sourceLabel: "Precio publicado 109,06 € IVA incluido", sourceUrl }], labor: { hours: 0, ratePerHour: 0 }, otherCost: 0 } },
     ] } };
     provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
@@ -177,7 +191,7 @@ describe("durable reconciliation", () => {
     await readManagedChat(scope, chat);
     expect(provider).toHaveBeenCalledTimes(2);
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: "create", p_document: expect.objectContaining({
-      ivaPending: true, items: [expect.objectContaining({ price: 90.13, breakdown: expect.objectContaining({ notes,
+      ivaPending: true, items: [expect.objectContaining({ price: priceStatus === "pending" ? 0 : 90.13, breakdown: expect.objectContaining({ notes,
         materials: [expect.objectContaining({ sourceUrl, price: 90.13 })],
       }) })],
     }) }));
