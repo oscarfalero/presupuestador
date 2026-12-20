@@ -6,7 +6,7 @@
 
 Para deshacer una partida, pide «Deja [partida] como estaba antes». Por defecto se busca su último estado diferente dentro de las 100 escrituras disponibles más recientes. También se puede pedir una versión anterior concreta. Se recupera el contenido de esa partida, conservando su ubicación actual y las demás partidas. Restaurar crea una versión nueva; no modifica el historial. No se recuperan partidas borradas desde el chat. Si alguien guardó sobre la misma versión durante la operación, el asistente no sobrescribe: avisa y espera un pedido nuevo.
 
-La pantalla de propuestas de #70 queda como flujo histórico, no como paso del chat. No es necesario borrar propuestas existentes ni su migración.
+La pantalla histórica de propuestas de #70 se ha retirado. Las propuestas existentes y su migración se conservan.
 
 ## En qué orden lo entregamos
 
