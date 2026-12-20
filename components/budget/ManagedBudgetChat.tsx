@@ -93,7 +93,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const match = /^\/budgets\/([^/]+)$/.exec(pathname);
   let budgetId: string | null = null;
   try { if (match) budgetId = decodeURIComponent(match[1]); } catch { /* Invalid routes are not eligible. */ }
-  const eligible = pathname === "/" || budgetId !== null || /^\/(?:account|proposals)(?:\/|$)/.test(pathname);
+  const eligible = pathname === "/" || budgetId !== null || /^\/account(?:\/|$)/.test(pathname);
   const activeName = useBudgetStore((state) => budgetId ? state.budgets[budgetId]?.name : undefined);
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);

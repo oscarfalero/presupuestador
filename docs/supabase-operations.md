@@ -147,12 +147,10 @@ For a reconnect rehearsal, stop only the disposable Realtime container (`docker 
 
 ## Check legacy budget proposals (0007 / #70)
 
-This path remains available to review older proposals at `/proposals`, but is not part of the chat workflow. For direct writes and item recovery after `0008`, see the [assistant pilot](assistant-pilot.md).
+The legacy proposals UI has been removed. The API remains available for checking the legacy workflow. For direct writes and item recovery after `0008`, see the [assistant pilot](assistant-pilot.md).
 
 Proposals are private to the account and actor that made them. They expire after 24 hours. An expired proposal cannot apply; expiry does not delete its data. Decide retention and cleanup for proposal documents and their review diffs before rollout. Keep confirmations out of assistant tools: review and confirmation are separate web requests.
 
-On an isolated versioned account, open **Proposals** from the budget list. Prepare a proposal (a new budget name and VAT, or a rename of an existing budget), review the official and proposed values, then confirm or discard it. Review a proposal from a narrow viewport and verify that another account cannot see it.
-
-To drive the same workflow by API, use the signed-in browser session to `POST /api/budget-proposals` with `action: "stage"` and a `proposal` containing `kind: "create"` or `kind: "update"` and `operations`. Updates also require `budgetId` and `baseVersion`. Mutations require the same-origin JSON request and `X-Budget-User` / `X-Budget-Account` headers from the current `/api/budget-sync` response. Use `GET /api/budget-proposals?id=<proposal UUID>` to review the saved diff, warnings and totals. No official budget is written during this step.
+On an isolated versioned account, use the signed-in browser session to `POST /api/budget-proposals` with `action: "stage"` and a `proposal` containing `kind: "create"` or `kind: "update"` and `operations`. Updates also require `budgetId` and `baseVersion`. Mutations require the same-origin JSON request and `X-Budget-User` / `X-Budget-Account` headers from the current `/api/budget-sync` response. Use `GET /api/budget-proposals?id=<proposal UUID>` to review the saved diff, warnings and totals. No official budget is written during this step.
 
 Send `action: "confirm"` with only the `proposalId` to apply the reviewed draft, or `action: "discard"` to close it without writing. Verify that repeating confirmation returns the same receipt and that a change to the official version requires a fresh review. Warnings for unquoted lines or pending VAT make totals provisional and block confirmation. The SQL check also covers cross-account access and rollback of an uncommitted confirmation.
