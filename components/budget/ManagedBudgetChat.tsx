@@ -155,7 +155,8 @@ function Session({ scope }: { scope: BudgetScope }) {
   const turns = selected ? threads[selected] ?? [] : [];
   const submitted = selected ? sending[selected] : undefined;
   const pending = turns.find((turn) => turn.state === "pending");
-  const working = Boolean(submitted || pending);
+  const workingTurnId = (submitted ?? pending)?.id;
+  const working = workingTurnId !== undefined;
   const hasHistory = chats.some((chat) => chat.id === selected);
   const loadingHistory = selected !== null && hasHistory && !threads[selected];
   const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !chats.some((chat) => chat.id === selected)));
@@ -395,6 +396,12 @@ function Session({ scope }: { scope: BudgetScope }) {
                 </ul>}
                 <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.message}</p>
               </div>
+              {open && turn.id === workingTurnId && turn.state === "pending" && !turn.reply && (
+                <p className={`${styles.agentMessage} ${styles.working}`}>
+                  <WorkingSparkles size={20} />
+                  {t.working}
+                </p>
+              )}
               {turn.reply && <div className={styles.agentMessage}>
                 <span className="sr-only">{t.assistant}: </span>
                 <AssistantReplyText message={turn.reply.message} />
@@ -412,6 +419,9 @@ function Session({ scope }: { scope: BudgetScope }) {
           </div>;
           })}
         </div>
+        <div className="sr-only" role="status">
+          {open && working ? t.working : lastState === "failed" ? (lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed) : null}
+        </div>
         {awayFromLatest && <button type="button" className={styles.latest} aria-label={ui.latest} title={ui.latest}
           onClick={() => {
             log.current?.focus({ preventScroll: true });
@@ -421,13 +431,6 @@ function Session({ scope }: { scope: BudgetScope }) {
       <div className={styles.footer}>
         <form onSubmit={(event) => void send(event)} className={styles.composer}>
           <div className={styles.composerDetails}>
-            <div role="status">
-              {open && working && <p className={styles.working}>
-                <WorkingSparkles size={20} />
-                {t.working}
-              </p>}
-              {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
-            </div>
             {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
             {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} mb-2 text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
             {draft.files.length > 0 && <ul className="mb-2 flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">

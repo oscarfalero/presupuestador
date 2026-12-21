@@ -256,12 +256,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  border-color: var(--chrome-hover);
   background: var(--chrome-hover);
   color: var(--on-chrome);
-  font-size: .75rem;
 }
 
 .fileChip,
