@@ -4,9 +4,7 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { LocaleHydrator } from "@/components/LocaleHydrator";
 import { CloudSync } from "@/components/budget/CloudSync";
-import { BudgetAssistant } from "@/components/budget/BudgetAssistant";
 import { ManagedBudgetChat } from "@/components/budget/ManagedBudgetChat";
-import { hasAssistantPilot } from "@/lib/budget-assistant";
 import { managedChatEnabled } from "@/lib/managed-chat";
 
 const geistSans = Geist({
@@ -37,7 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <LocaleHydrator />
           <CloudSync />
           {children}
-          {hasAssistantPilot() && (managedChatEnabled() ? <ManagedBudgetChat /> : <BudgetAssistant />)}
+          {managedChatEnabled() && Boolean(process.env.BUDGET_ASSISTANT_ACCOUNTS?.trim()) ? <ManagedBudgetChat /> : null}
         </ThemeProvider>
       </body>
     </html>

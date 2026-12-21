@@ -2,8 +2,9 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { assistantAccess } from "./budget-assistant";
-import { restoreBudgetItem } from "./budget-assistant-edits";
+import { resolveAccountContext } from "./account-context";
+import { isAssistantAccountInvited } from "./assistant-admission";
+import { restoreBudgetItem } from "./budget-item-restore";
 import { managedBreakdownContract, ManagedBreakdownMismatch, managedBudgetContext, managedEdit, managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
 import { budgetRpcClient } from "./budget-service";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
@@ -13,6 +14,7 @@ import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup }
 import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, readQuoteContextForAgent } from "./assistant-quote-context";
 import { managedNativeWebEnabled, nativeWebContract, nativeWebTool } from "./managed-native-web";
 import { isolatedModel, isolatedPriceContract, isolatedResearchTool, managedHostedOriginalsBetaEnabled, managedIsolatedResearchEnabled, originalsPriceContract, researchPublicMaterialSpecs } from "./managed-isolated-research";
+import { createAuthedServerClient } from "./supabase-server";
 import type { BudgetScope } from "./sync-status";
 import type { managedChatFiles } from "./managed-chat-files";
 
@@ -58,8 +60,15 @@ const args = (scope: BudgetScope) => ({ p_account_id: scope.accountId, p_actor_i
 let schema: object | undefined;
 export const managedChatEnabled = () => process.env.BUDGET_ASSISTANT_MANAGED === "1";
 export async function managedChatAccess(scope: BudgetScope) {
-  const access = managedChatEnabled() ? await assistantAccess(scope) : null;
-  return Boolean(access?.connected && !access.demo);
+  if (!managedChatEnabled()) return false;
+  const account = await resolveAccountContext();
+  if (!account || account.accountId !== scope.accountId || account.userId !== scope.userId ||
+      !isAssistantAccountInvited(account.accountId)) return false;
+  const client = await createAuthedServerClient();
+  if (!client) return false;
+  const { data, error } = await client.from("accounts").select("versioned_budgets_enabled").eq("id", account.accountId).maybeSingle();
+  if (error) throw error;
+  return Boolean(data?.versioned_budgets_enabled && process.env.OPENAI_API_KEY?.trim() && process.env.BUDGET_ASSISTANT_MODEL?.trim());
 }
 
 class ManagedHttpError extends Error { constructor(readonly status: number) { super(`Managed Agents HTTP ${status}`); } }

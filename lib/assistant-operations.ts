@@ -11,14 +11,6 @@ export async function assistantAdmissionOpen() {
 
 const turnArgs = (scope: BudgetScope, chat: string, turn: string) => ({ p_account_id: scope.accountId, p_actor_id: scope.userId, p_chat_id: chat, p_turn_id: turn });
 
-export async function legacyTurnMayDispatch(scope: BudgetScope, id: string, lease: string) {
-  const { data, error } = await budgetRpcClient().rpc("legacy_turn_may_dispatch", {
-    p_account_id: scope.accountId, p_actor_id: scope.userId, p_request_id: id, p_lease: lease,
-  });
-  if (error) throw error;
-  return data === true;
-}
-
 export async function managedTurnMayDispatch(scope: BudgetScope, chat: string, turn: string) {
   const { data, error } = await budgetRpcClient().rpc("managed_turn_may_dispatch", turnArgs(scope, chat, turn));
   if (error) throw error;
