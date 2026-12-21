@@ -59,8 +59,7 @@
   max-height: calc(100vh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
   max-height: calc(100dvh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
   margin: 0;
-  /* Keep the controls reachable on very short screens, even with alerts and files. */
-  overflow: auto;
+  overflow: clip;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
@@ -90,7 +89,7 @@
   outline-offset: 2px;
 }
 
-.header { padding: 4px 12px; }
+.header { position: relative; z-index: 1; padding: 4px 12px; }
 .headerBar { display: flex; align-items: center; }
 .title {
   display: flex;
@@ -119,13 +118,18 @@
 }
 
 .history {
+  position: absolute;
+  inset: 100% 12px auto;
   border: 1px solid var(--chrome-hover);
   border-radius: 6px;
+  background: var(--chrome);
 }
 
 .historyList {
   max-height: min(9rem, 25vh);
   max-height: min(9rem, 25dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .historyRow { border-radius: 6px; }
@@ -140,8 +144,9 @@
 }
 .context span { color: var(--ink); font-weight: 600; }
 
-.transcript { position: relative; display: flex; min-height: 5rem; flex: 1; }
+.transcript { position: relative; display: flex; min-height: 0; flex: 1; }
 .log {
+  position: relative;
   min-width: 0;
   flex: 1;
   overflow: auto;
@@ -234,12 +239,30 @@
 }
 
 .footer {
+  display: flex;
   flex: none;
+  flex-direction: column;
+  max-height: max(72px, 52%);
   padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
-.composerRow { display: flex; align-items: center; gap: 4px; }
+.composer { display: flex; min-height: 0; flex-direction: column; }
+/* On short screens, cap the notices and files without scrolling the composer. */
+.composerDetails { position: relative; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.panel .composerDetails button:focus-visible { outline-offset: -2px; }
+.composerRow { position: relative; display: flex; flex: none; align-items: center; gap: 4px; }
+.working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--chrome-hover);
+  color: var(--on-chrome);
+  font-size: .75rem;
+}
 
 .fileChip,
 .input {

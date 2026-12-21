@@ -338,7 +338,7 @@ function Session({ scope }: { scope: BudgetScope }) {
         setShowConversations(false);
         conversationToggle.current?.focus();
       }}
-      className={`${stitchFonts} ${styles.panel} z-50 flex-col overscroll-contain shadow-xl open:flex`}>
+      className={`${stitchFonts} ${styles.panel} z-50 flex-col shadow-xl open:flex`}>
       <header className={`${styles.header} shrink-0`}>
         <div className={styles.headerBar}>
           <h2 id={`${id}-title`} ref={title} tabIndex={-1} className={styles.title}>
@@ -353,10 +353,10 @@ function Session({ scope }: { scope: BudgetScope }) {
             <ChatIcon name="minimize" />
           </button>
         </div>
-        <section id={`${id}-conversations`} hidden={!showConversations} aria-labelledby={`${id}-conversations-title`} className={`${styles.history} mb-2 p-1 text-sm`}>
+        <section id={`${id}-conversations`} hidden={!showConversations} aria-labelledby={`${id}-conversations-title`} className={`${styles.history} p-1 text-sm`}>
           <h3 id={`${id}-conversations-title`} className="px-2 pt-1 pb-1 font-semibold">{t.recent}</h3>
           {chats.length === 0 ? <p className="px-2 pb-2">{t.empty}</p> :
-            <ul className={`${styles.historyList} overflow-auto overscroll-contain`}>
+            <ul className={styles.historyList}>
               {chats.map((chat) => <li key={chat.id}><button type="button" aria-current={chat.id === selected ? "true" : undefined}
                 className={`${styles.historyRow} block min-h-11 w-full px-2 py-1 text-left [overflow-wrap:anywhere] aria-[current=true]:font-medium`}
                 onClick={() => { selectChat(chat.id); conversationToggle.current?.focus(); }}>{chat.title}</button></li>)}
@@ -419,19 +419,21 @@ function Session({ scope }: { scope: BudgetScope }) {
           }}><ChatIcon name="latest" /></button>}
       </div>
       <div className={styles.footer}>
-        <div role="status">
-          {open && working && <p className={`${styles.muted} mb-2 flex items-center gap-2 text-xs`}>
-            <WorkingSparkles size={20} />
-            {t.working}
-          </p>}
-          {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
-        </div>
-        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
-        <form onSubmit={(event) => void send(event)} className="space-y-2">
-          {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
-          {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
-            <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
-              className={styles.fileChip}><ChatIcon name="document" /><span className="truncate">{file.name}</span><ChatIcon name="remove" /></button></li>)}</ul>}
+        <form onSubmit={(event) => void send(event)} className={styles.composer}>
+          <div className={styles.composerDetails}>
+            <div role="status">
+              {open && working && <p className={styles.working}>
+                <WorkingSparkles size={20} />
+                {t.working}
+              </p>}
+              {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
+            </div>
+            {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+            {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} mb-2 text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
+            {draft.files.length > 0 && <ul className="mb-2 flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
+              <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
+                className={styles.fileChip}><ChatIcon name="document" /><span className="truncate">{file.name}</span><ChatIcon name="remove" /></button></li>)}</ul>}
+          </div>
           <div className={styles.composerRow}>
             {canAttach && <label title={t.upload} className={`${styles.attach} grid size-11 shrink-0 place-items-center`}>
               <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} aria-describedby={attachmentsNewChatOnly ? `${id}-attachments-hint` : undefined} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
