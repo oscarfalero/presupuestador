@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { emptyCompany, useCompanyStore } from "@/lib/company";
@@ -9,6 +9,7 @@ import { clearLocalCache } from "@/lib/cloud";
 import { getBrowserClient, isCloudEnabled, sessionEmail } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
 import { useAppliedTheme } from "@/components/ThemeToggle";
+import styles from "./BudgetWorkspace.module.css";
 
 function UserIcon() {
   return (
@@ -62,7 +63,7 @@ function LogoutIcon() {
   );
 }
 
-export function AccountMenu() {
+export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
   const name = useCompanyStore((s) => s.profile.name);
   const t = useStrings();
   const router = useRouter();
@@ -71,6 +72,8 @@ export function AccountMenu() {
   const [open, setOpen] = useState(false);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
 
   // Read fresh on every open (cached session, no round-trip): the menu
   // outlives logins, so a mount-time snapshot would go stale (issue #53).
@@ -95,7 +98,10 @@ export function AccountMenu() {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && (!workspace || rootRef.current?.contains(document.activeElement))) {
+        setOpen(false);
+        if (workspace) triggerRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -103,29 +109,34 @@ export function AccountMenu() {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open ]);
+  }, [open, workspace]);
 
   const initial = name.trim().charAt(0).toUpperCase();
   const itemCls =
     "flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 max-md:min-h-11";
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" onBlur={workspace ? (event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    } : undefined}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={toggleOpen}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup={workspace ? undefined : "menu"}
+        aria-controls={workspace && open ? panelId : undefined}
         aria-label={t["account.menu"]}
         title={t["account.menu"]}
-        className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"
+        className={workspace ? styles.accountTrigger : "flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"}
       >
         {initial || <UserIcon />}
       </button>
       {open ? (
         <div
-          role="menu"
-          className="absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 max-md:right-auto max-md:left-0 max-md:max-w-[calc(100vw-2rem)]"
+          id={panelId}
+          role={workspace ? undefined : "menu"}
+          className={`absolute z-50 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 ${workspace ? styles.accountPanel : "right-0 mt-2 max-md:right-auto max-md:left-0 max-md:max-w-[calc(100vw-2rem)]"}`}
         >
           {accountEmail ? (
             <>
@@ -138,21 +149,22 @@ export function AccountMenu() {
               <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
             </>
           ) : null}
-          <Link role="menuitem" href="/account" onClick={() => setOpen(false)} className={itemCls}>
+          <Link role={workspace ? undefined : "menuitem"} href="/account" onClick={() => setOpen(false)} className={itemCls}>
             <UserIcon />
             {t["account.title"]}
           </Link>
-          <Link role="menuitem" href="/account/preferences" onClick={() => setOpen(false)} className={itemCls}>
+          <Link role={workspace ? undefined : "menuitem"} href="/account/preferences" onClick={() => setOpen(false)} className={itemCls}>
             <SlidersIcon />
             {t["account.preferences"]}
           </Link>
           <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
           <button
-            role="menuitem"
+            role={workspace ? undefined : "menuitem"}
             type="button"
             onClick={() => {
               toggle();
               setOpen(false);
+              if (workspace) triggerRef.current?.focus();
             }}
             className={itemCls}
           >
@@ -163,7 +175,7 @@ export function AccountMenu() {
             <>
               <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
               <button
-                role="menuitem"
+                role={workspace ? undefined : "menuitem"}
                 type="button"
                 disabled={signingOut}
                 onClick={async () => {

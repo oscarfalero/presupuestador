@@ -1,113 +1,165 @@
 "use client";
 
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBudgetStore, sortBudgetIds } from "@/lib/store";
-import { budgetSubtotal, budgetTotalWithIva, isBudgetProvisional } from "@/lib/calc";
+import { budgetListEntry, filterBudgetList, summarizeBudgetList, type BudgetListFilter } from "@/lib/budget-list";
 import { useLocale, useStrings } from "@/lib/locale";
 import { formatDate, formatMoney } from "@/lib/format";
-import { ConfirmButton, TrashIcon } from "./ConfirmButton";
-import { AccountMenu } from "./AccountMenu";
-import { SyncBadge } from "./SyncBadge";
+import { ConfirmButton } from "./ConfirmButton";
+import { BudgetWorkspace, WorkspaceIcon } from "./BudgetWorkspace";
+import styles from "./BudgetWorkspace.module.css";
 
-/** Budgets index: create, open, duplicate and delete persisted budgets. */
+function Warning({ children }: { children: string }) {
+  return <span className={styles.warning}><WorkspaceIcon name="warning" size={14} />{children}</span>;
+}
+
+/** Budgets index: filter, create, open, duplicate and delete persisted budgets. */
 export function BudgetsPage() {
-  const { budgets, order, newBudget, duplicateBudget, removeBudget } = useBudgetStore();
-  const sortedIds = sortBudgetIds(order, budgets);
+  const budgets = useBudgetStore((state) => state.budgets);
+  const order = useBudgetStore((state) => state.order);
+  const newBudget = useBudgetStore((state) => state.newBudget);
+  const duplicateBudget = useBudgetStore((state) => state.duplicateBudget);
+  const removeBudget = useBudgetStore((state) => state.removeBudget);
   const t = useStrings();
   const locale = useLocale();
   const router = useRouter();
-
-  const create = () => {
-    const id = newBudget(t["budgets.newName"]);
-    router.push(`/budgets/${id}`);
-  };
+  const search = useRef<HTMLInputElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const rowLinks = useRef(new Map<string, HTMLAnchorElement>());
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<BudgetListFilter>("all");
+  const rows = useMemo(() => sortBudgetIds(order, budgets).flatMap((id) => (
+    budgets[id] ? [budgetListEntry(budgets[id])] : []
+  )), [order, budgets]);
+  const summary = useMemo(() => summarizeBudgetList(rows), [rows]);
+  const results = filterBudgetList(rows, filter, query);
+  const counts = { all: summary.count, complete: summary.complete, warning: summary.review };
+  const money = (amount: number) => formatMoney(amount, locale).replace("€", "\u00a0€");
+  const create = () => router.push(`/budgets/${newBudget(t["budgets.newName"])}`);
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-6 py-10 max-md:px-4 max-md:py-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 max-md:flex-col max-md:items-stretch max-md:gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight max-md:text-2xl">{t["budgets.title"]}</h1>
-        <div className="flex items-center gap-2 max-md:flex-wrap">
-          <SyncBadge />
-          <AccountMenu />
-          <button
-            type="button"
-            onClick={create}
-            className="cursor-pointer rounded-full bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200 max-md:min-h-11"
-          >
-            {t["budgets.new"]}
-          </button>
-        </div>
-      </header>
+    <BudgetWorkspace onCreate={create} createRef={createButton}>
+      <section aria-label={t["budgetList.summary"]}>
+        <dl className={styles.metrics}>
+          <div>
+            <dt>{t["budgetList.count"]}</dt>
+            <dd>{summary.count}</dd>
+          </div>
+          <div>
+            <dt>{t["budgetList.total"]}</dt>
+            <dd>{money(summary.accumulated)} {summary.review > 0 && <span className={styles.metricNote}>{t["budgetList.includesProvisional"]}</span>}</dd>
+          </div>
+          <div>
+            <dt>{t["budgetList.review"]}</dt>
+            <dd>{summary.review} {summary.review > 0 && <Warning>{t["budgetList.warning"]}</Warning>}</dd>
+          </div>
+        </dl>
+      </section>
 
-      {sortedIds.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-dashed border-zinc-300 px-6 py-12 text-center dark:border-zinc-700">
-          <p className="text-lg font-medium">{t["budgets.emptyTitle"]}</p>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{t["budgets.emptyBody"]}</p>
-          <button
-            type="button"
-            onClick={create}
-            className="mt-4 cursor-pointer rounded-full bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200 max-md:min-h-11"
-          >
-            {t["budgets.new"]}
+      {summary.count > 0 && (
+        <section className={styles.toolbar} aria-label={t["budgetList.searchGroup"]}>
+          <label className={styles.search}>
+            <span className="sr-only">{t["budgetList.search"]}</span>
+            <WorkspaceIcon name="search" />
+            <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t["budgetList.placeholder"]} />
+          </label>
+          <div className={styles.filters} role="group" aria-label={t["budgetList.filter"]}>
+            {(["all", "complete", "warning"] as const).map((key) => (
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                {t[`budgetList.${key}`]} ({counts[key]})
+              </button>
+            ))}
+          </div>
+          <p role="status" className="sr-only">{t["budgetList.results"].replace("{count}", String(results.length))}</p>
+        </section>
+      )}
+
+      <p role="status" className="sr-only">{copiedId && budgets[copiedId] ? `${t["budgetList.duplicated"]} ${budgets[copiedId].number}` : ""}</p>
+      {copiedId && budgets[copiedId] && (
+        <p className={styles.copyNotice}>{t["budgetList.duplicated"]} <Link href={`/budgets/${copiedId}`}>{t["budgetList.openCopy"]}</Link></p>
+      )}
+
+      {summary.count === 0 ? (
+        <div className={styles.message}>
+          <h2>{t["budgets.emptyTitle"]}</h2>
+          <p>{t["budgets.emptyBody"]}</p>
+          <button type="button" className={styles.primary} onClick={create}><WorkspaceIcon name="add" />{t["budgets.new"]}</button>
+        </div>
+      ) : results.length === 0 ? (
+        <div className={styles.message}>
+          <h2>{t["budgetList.noResults"]}</h2>
+          <button type="button" className={styles.textButton} onClick={() => { setQuery(""); setFilter("all"); search.current?.focus(); }}>
+            {t["budgetList.reset"]}
           </button>
         </div>
       ) : (
-        <ul className="mt-8 space-y-3">
-          {sortedIds.map((id) => {
-            const b = budgets[id];
-            if (!b) return null;
-            const total = budgetTotalWithIva(
-              budgetSubtotal(b.items),
-              b.ivaPct,
-              b.ivaIncluded,
-            );
-            const meta = [b.number, b.clientName, b.date ? formatDate(b.date, locale) : ""].filter((s) => s && s.trim() !== "").join(" · ");
-            return (
-              <li
-                key={id}
-                className="flex items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 dark:border-zinc-800 max-md:flex-wrap"
-              >
-                <div className="min-w-0 flex-1 max-md:basis-full">
-                  <Link
-                    href={`/budgets/${id}`}
-                    className="block truncate font-semibold hover:underline max-md:flex max-md:min-h-11 max-md:items-center"
-                  >
-                    {b.name}
-                  </Link>
-                  {meta ? (
-                    <p className="truncate text-sm text-zinc-500 dark:text-zinc-400">{meta}</p>
-                  ) : null}
-                </div>
-                <span className="font-semibold whitespace-nowrap tabular-nums max-md:mr-auto">
-                  {t[isBudgetProvisional(b) ? "meta.provisionalTotal" : "meta.total"]} {formatMoney(total, locale)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => duplicateBudget(id, t["budgets.copySuffix"])}
-                  title={t["budgets.duplicate"]}
-                  aria-label={`${t["budgets.duplicate"]}: ${b.name}`}
-                  className="cursor-pointer rounded px-2 py-1 text-sm text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 max-md:min-h-11 max-md:px-3"
-                >
-                  {t["budgets.duplicate"]}
-                </button>
-                <ConfirmButton
-                  label={<TrashIcon />}
-                  confirmLabel={
-                    <span className="inline-flex items-center gap-1">
-                      {t["budgets.deleteConfirm"]} <TrashIcon />
-                    </span>
-                  }
-                  onConfirm={() => removeBudget(id)}
-                  ariaLabel={`${t["budgets.delete"]}: ${b.name}`}
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400 max-md:size-11"
-                  confirmClassName="rounded bg-red-600 px-2 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-red-500 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:px-3"
-                />
-              </li>
-            );
-          })}
-        </ul>
+        <table className={styles.ledger} role="table" aria-label={t["budgetList.list"]}>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">{t["budgetList.code"]}</th>
+              <th role="columnheader" scope="col">{t["budgetList.project"]}</th>
+              <th role="columnheader" scope="col">{t["budgetList.date"]}</th>
+              <th role="columnheader" scope="col">{t["budgetList.amount"]}</th>
+              <th role="columnheader" scope="col">{t["budgetList.actions"]}</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            {results.map(({ budget, total, provisional, empty, unpriced, missingQuantity, pendingVat }, index) => {
+              const { id, number, name, clientName, date } = budget;
+              const title = name.trim() || t["budgets.newName"];
+              const identity = number.trim() ? `${number} · ${title}` : title;
+              const warning = missingQuantity ? "incomplete" : "unpriced";
+              const itemWarning = unpriced === 1 ? t[`budgetList.${warning}One`] : t[`budgetList.${warning}Many`].replace("{count}", String(unpriced));
+              return (
+                <tr role="row" key={id}>
+                  <td role="cell"><span className={styles.code}>{number.trim() || "—"}</span></td>
+                  <th role="rowheader" scope="row" className={styles.project}>
+                    <div className={styles.projectTitle}>
+                      <Link href={`/budgets/${id}`} prefetch={false} ref={(link) => {
+                        if (link) rowLinks.current.set(id, link);
+                        else rowLinks.current.delete(id);
+                      }}>{title}</Link>
+                      {empty && <Warning>{t["budgetList.noItems"]}</Warning>}
+                      {unpriced > 0 && <Warning>{itemWarning}</Warning>}
+                      {pendingVat && <Warning>{t["budgetList.pendingVat"]}</Warning>}
+                    </div>
+                    {clientName.trim() && <div className={styles.client}>{t["budgetList.client"]}: {clientName}</div>}
+                  </th>
+                  <td role="cell" className={styles.date}>{date.trim() ? formatDate(date, locale) : "—"}</td>
+                  <td role="cell" className={styles.amount}>
+                    {money(total)}
+                    {provisional && <div className={styles.provisional}>{t["budgetList.provisional"]}</div>}
+                  </td>
+                  <td role="cell" className={styles.rowActions}>
+                    <button type="button" className={styles.iconButton} onClick={() => setCopiedId(duplicateBudget(id, t["budgets.copySuffix"]))} title={t["budgets.duplicate"]} aria-label={`${t["budgets.duplicate"]}: ${identity}`}>
+                      <WorkspaceIcon name="copy" />
+                    </button>
+                    <ConfirmButton
+                      label={<WorkspaceIcon name="delete" />}
+                      confirmLabel={t["budgetList.confirmDelete"]}
+                      title={t["budgets.delete"]}
+                      ariaLabel={`${t["budgets.delete"]}: ${identity}`}
+                      confirmAriaLabel={`${t["budgetList.confirmDelete"]}: ${identity}`}
+                      onConfirm={() => {
+                        // The row and its focused confirmation button are about to disappear.
+                        const neighbor = results[index + 1] ?? results[index - 1];
+                        const fallback = summary.count === 1 ? createButton.current : search.current;
+                        (neighbor ? rowLinks.current.get(neighbor.budget.id) ?? fallback : fallback)?.focus();
+                        removeBudget(id);
+                      }}
+                      className={`${styles.iconButton} ${styles.delete}`}
+                      confirmClassName={styles.confirm}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       )}
-    </div>
+    </BudgetWorkspace>
   );
 }
