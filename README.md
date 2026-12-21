@@ -104,5 +104,5 @@ lib/exportExcel.ts                    -> client Excel export (no breakdown)
 
 - v0.1 editor: inline editing, chapters/items CRUD, dnd-kit reorder, breakdown panel
 - v0.2 polish: budgets list, duplicate, Excel/PDF design parity, validation
-- v1 AI: [floating chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits. Restore a previous item state through conversation. Attachments and external channels come after the text pilot; price search and advanced settings are separate follow-ups.
+- AI: [managed chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits and item recovery. Original uploads and web research are separately gated; see the [operations runbook](docs/supabase-operations.md).
 - v2 accounts: users, onboarding/setup, favourite suppliers

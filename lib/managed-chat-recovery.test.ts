@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readManagedChat, startManagedChat } from "./managed-chat";
 import { recoverManagedChats } from "./managed-chat-recovery";
+import { createBudget, type Budget } from "./budget-types";
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("server-only", () => ({}));
-vi.mock("./budget-assistant", () => ({ assistantAccess: vi.fn() }));
 vi.mock("./budget-service", () => ({ budgetRpcClient: () => ({ rpc }) }));
 const scope = { accountId: "a0000000-0000-4000-8000-000000000092", userId: "b0000000-0000-4000-8000-000000000092" };
 const chat = "c0000000-0000-4000-8000-000000000092";
@@ -25,10 +25,12 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
+function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true, restore?: { document: Budget; item: Budget["items"][number] }) {
   let row = { ...pending(), ...extra };
   rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "managed_turn_may_dispatch") return { data: mayDispatch };
+    if (restore && name === "read_managed_agent_recovery_budget") return { data: { status: "ok", document: restore.document } };
+    if (restore && name === "read_assistant_item_revision") return { data: { status: "found", version: 1, item: restore.item } };
     if (name === "request_managed_turn_cleanup") return { data: true };
     if (name === "claim_managed_agent_revision_dispatch") return { data: token };
     if (name === "read_managed_company_preference") return { data: { status: "ok", text: null } };
@@ -46,6 +48,19 @@ function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true) {
     throw new Error(`Unexpected RPC ${name}`);
   });
 }
+
+it.each([undefined, token])("blocks new and revised turns during a global pause (replacing %s)", async (replaceTurnId) => {
+  rpc.mockResolvedValueOnce({ data: false });
+  await expect(startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "es", message: "Pintar paredes", replaceTurnId }, [])).resolves.toBe("unavailable");
+  expect(rpc.mock.calls).toEqual([["assistant_admission_open"]]);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("does not contact the provider on a managed admission limit", async () => {
+  rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({ data: { status: "limited" } });
+  await expect(startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "es", message: "Pintar paredes" }, [])).resolves.toBe("limited");
+  expect(provider).not.toHaveBeenCalled();
+});
 
 it.each([null, "session"])("requires Spanish replies in new and existing sessions (%s), even with English UI", async (sessionId) => {
   const request = "Quote a bathroom in English.";
@@ -275,6 +290,24 @@ describe("durable reconciliation", () => {
     expect(JSON.stringify(result)).not.toContain("SCOPE-CHECK-OK");
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_budget_navigation");
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
+  });
+
+  it("restores historical item content on the bound budget without moving it or changing other items", async () => {
+    const walls = { id: "walls", title: "Paredes", chapterId: "painting", order: 0, code: "1.1", description: "", um: "m2" as const, quantity: 20, price: 12.5 };
+    const ceiling = { ...walls, id: "ceiling", title: "Techo", order: 1, code: "1.2" };
+    const document = createBudget({ id: "budget-a", chapters: [{ id: "painting", title: "Pintura", order: 0 }], items: [walls, ceiling] });
+    mockTurn({ budget_id: document.id, budget_version: 3 }, true, {
+      document, item: { ...walls, chapterId: "old", order: 4, code: "3.5", quantity: 12 },
+    });
+    const answer = { message: "Restaurar paredes", edit: { kind: "restore_item", itemId: walls.id, version: 1 } };
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
+      .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "final_answer", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(answer) }] }] })).mockResolvedValueOnce(session());
+    await readManagedChat(scope, chat);
+    expect(rpc).toHaveBeenCalledWith("read_assistant_item_revision", { p_account_id: scope.accountId, p_actor_id: scope.userId,
+      p_budget_id: document.id, p_expected_version: 3, p_item_id: walls.id, p_source_version: 1 });
+    expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: "update",
+      p_document: expect.objectContaining({ items: [{ ...walls, quantity: 12 }, ceiling] }) }));
   });
 
   it.each(["calculated", "pending"])("saves a native net price with a %s breakdown without fetching the supplier or requiring a receipt", async (priceStatus) => {

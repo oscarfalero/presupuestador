@@ -19,8 +19,7 @@ export function attachmentFilename(raw: string | null) {
   return filename;
 }
 
-/** Admission only: check signatures and the bounded OOXML ZIP directory.
- * The extractor must still validate/decompress with its own limits. */
+/** Admission only: check signatures and the bounded OOXML ZIP directory without parsing document content. */
 export function detectAttachment(bytes: Uint8Array): AttachmentKind {
   if (bytes.length > maxAttachmentBytes) throw new AttachmentInputError("too_large");
   const text = new TextDecoder();
