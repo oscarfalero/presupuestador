@@ -2,7 +2,6 @@
 
 import type { ReactNode, Ref } from "react";
 import Link from "next/link";
-import { useCompanyStore } from "@/lib/company";
 import { useStrings } from "@/lib/locale";
 import { useSyncStore } from "@/lib/sync-status";
 import { AccountMenu } from "./AccountMenu";
@@ -29,7 +28,6 @@ export function BudgetWorkspace({ children, onCreate, createRef, blocked = false
   blocked?: boolean;
 }) {
   const t = useStrings();
-  const company = useCompanyStore((state) => state.profile.name).trim();
   const syncStatus = useSyncStore((state) => state.status);
   const status = blocked && syncStatus !== "error" ? "loading" : syncStatus;
   const statusLabel = status === "local" ? t["budgetList.local"] : t[`sync.${status}`];
@@ -53,13 +51,7 @@ export function BudgetWorkspace({ children, onCreate, createRef, blocked = false
         </div>
         {!blocked && (
           <div className={styles.sidebarAccount}>
-            <AccountMenu workspace />
-            <div className={styles.identity}>
-              <div className={styles.identityName} title={company || undefined}>{company || t["account.title"]}</div>
-              <div className={styles.identityStatus} data-status={status} aria-hidden="true">
-                <span className={styles.dot} /> {statusLabel}
-              </div>
-            </div>
+            <AccountMenu workspace sidebarStatus={{ status, label: statusLabel }} />
           </div>
         )}
       </aside>

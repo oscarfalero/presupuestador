@@ -20,18 +20,21 @@
   border-bottom: 1px solid var(--line);
 }
 .sidebarTop { display: flex; flex-direction: column; gap: 32px; padding: 24px; }
-.brand, .navLink, .sidebarAccount { display: flex; align-items: center; gap: 12px; }
+.brand, .navLink, .accountTrigger { display: flex; align-items: center; gap: 12px; }
 .brandIcon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-control); background: #004ac6; color: #fff; }
 .brandName { font: 600 16px/22px var(--display); letter-spacing: -.025em; }
 .sidebarLabel, .eyebrow, .metrics dt, .ledger thead, .provisional { font: 500 12px/16px var(--mono); letter-spacing: .6px; text-transform: uppercase; }
 .sidebarLabel { color: var(--sidebar-muted); }
 .navLink { border-radius: var(--radius-control); padding: 8px 12px; background: var(--sidebar-active); font-weight: 500; }
-.sidebarAccount { padding: 24px; border-top: 1px solid var(--sidebar-active); }
-.accountTrigger { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--sidebar-active); color: var(--sidebar-ink); cursor: pointer; font: 500 13px/18px var(--mono); }
-.accountTrigger:hover { background: #363c4d; }
+.sidebarAccount { min-width: 0; padding: 16px; border-top: 1px solid var(--sidebar-active); }
+.accountTrigger { width: 100%; min-height: 44px; padding: 8px; border-radius: var(--radius-control); color: var(--sidebar-ink); cursor: pointer; text-align: start; }
+.accountTrigger:is(:hover, [aria-expanded="true"]) { background: var(--sidebar-active); }
+.accountAvatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--sidebar-active); font: 500 13px/18px var(--mono); }
+.accountTrigger:is(:hover, [aria-expanded="true"]) .accountAvatar { background: #363c4d; }
 .accountPanel { bottom: calc(100% + 8px); left: 0; }
-.identity { min-width: 0; font-size: 13px; line-height: 18px; }
-.identityName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.identity { display: block; min-width: 0; font-size: 13px; line-height: 18px; }
+.identityName, .identityStatus > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identityName { font-weight: 500; }
 .identityStatus { display: flex; align-items: center; gap: 4px; color: var(--sidebar-muted); }
 
 .content { display: flex; flex: 1; flex-direction: column; gap: 32px; min-width: 0; width: 100%; max-width: 1024px; margin-inline: auto; padding: 32px 24px; }
@@ -117,10 +120,9 @@
 @media (max-width: 1023px) {
   .sidebar { flex-direction: row; align-items: start; position: relative; }
   .sidebarTop { gap: 16px; padding: 16px 24px; }
-  .sidebarAccount { padding: 16px 24px; border-top: 0; }
-  .accountTrigger { width: 44px; height: 44px; }
+  .sidebarAccount { max-width: 220px; padding: 12px 16px 12px 0; border-top: 0; }
+  .accountTrigger { gap: 8px; padding-block: 4px; }
   .accountPanel { top: calc(100% + 8px); bottom: auto; right: 0; left: auto; }
-  .identity { display: none; }
 }
 
 @media (800px <= width < 1200px) {
@@ -144,7 +146,8 @@
 
 @media (max-width: 639px) {
   .content { gap: 24px; padding: 24px 16px; }
-  .sidebarTop, .sidebarAccount { padding-inline: 16px; }
+  .sidebarTop { padding-inline: 16px 8px; }
+  .sidebarAccount { padding-inline-end: 8px; }
   .header, .toolbar { flex-direction: column; align-items: stretch; }
   .header { padding-bottom: 16px; }
   .header h1 { font-size: 28px; line-height: 34px; font-weight: 400; }

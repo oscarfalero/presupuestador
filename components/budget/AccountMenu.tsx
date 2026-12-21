@@ -8,6 +8,7 @@ import { useBudgetStore } from "@/lib/store";
 import { clearLocalCache } from "@/lib/cloud";
 import { getBrowserClient, isCloudEnabled, sessionEmail } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
+import type { SyncStatus } from "@/lib/sync-status";
 import { useAppliedTheme } from "@/components/ThemeToggle";
 import styles from "./BudgetWorkspace.module.css";
 import editorStyles from "./BudgetEditor.module.css";
@@ -64,8 +65,12 @@ function LogoutIcon() {
   );
 }
 
-export function AccountMenu({ workspace = false, placement = "workspace" }: { workspace?: boolean; placement?: "workspace" | "header" }) {
-  const name = useCompanyStore((s) => s.profile.name);
+export function AccountMenu({ workspace = false, placement = "workspace", sidebarStatus }: {
+  workspace?: boolean;
+  placement?: "workspace" | "header";
+  sidebarStatus?: { status: SyncStatus; label: string };
+}) {
+  const name = useCompanyStore((s) => s.profile.name).trim();
   const t = useStrings();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
@@ -112,7 +117,8 @@ export function AccountMenu({ workspace = false, placement = "workspace" }: { wo
     };
   }, [open, workspace]);
 
-  const initial = name.trim().charAt(0).toUpperCase();
+  const initial = name.charAt(0).toUpperCase();
+  const menuLabel = t["account.menu"];
   const itemCls =
     "flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 max-md:min-h-11";
 
@@ -127,11 +133,21 @@ export function AccountMenu({ workspace = false, placement = "workspace" }: { wo
         aria-expanded={open}
         aria-haspopup={workspace ? undefined : "menu"}
         aria-controls={workspace && open ? panelId : undefined}
-        aria-label={t["account.menu"]}
-        title={t["account.menu"]}
+        aria-label={sidebarStatus && name ? `${name} · ${menuLabel}` : menuLabel}
+        title={sidebarStatus ? undefined : menuLabel}
         className={workspace ? (placement === "header" ? editorStyles.accountTrigger : styles.accountTrigger) : "flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"}
       >
-        {initial || <UserIcon />}
+        {sidebarStatus ? (
+          <>
+            <span className={styles.accountAvatar} aria-hidden="true">{initial || <UserIcon />}</span>
+            <span className={styles.identity}>
+              <span className={styles.identityName} title={name || undefined}>{name || t["account.title"]}</span>
+              <span className={styles.identityStatus} data-status={sidebarStatus.status} aria-hidden="true">
+                <span className={styles.dot} /> <span>{sidebarStatus.label}</span>
+              </span>
+            </span>
+          </>
+        ) : initial || <UserIcon />}
       </button>
       {open ? (
         <div
