@@ -1,0 +1,191 @@
+/* The chat is mounted beside the route, so its Stitch tokens are scoped here. */
+.launcher,
+.panel {
+  --gutter: 12px;
+  --right: max(var(--gutter), env(safe-area-inset-right));
+  --bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  --chrome: #14161d;
+  --on-chrome: #f4f5f7;
+  --chrome-muted: #9ca3b2;
+  --chrome-hover: #232734;
+  --chrome-focus: #adc6ff;
+  --warning: #b45309;
+  position: fixed;
+  inset: auto var(--right) var(--bottom) auto;
+  font-family: var(--stitch-body, var(--font-geist-sans)), sans-serif;
+}
+
+@media (min-width: 40rem) {
+  .launcher,
+  .panel { --gutter: 24px; }
+}
+
+.launcher,
+.header {
+  background: var(--chrome);
+  color: var(--on-chrome);
+  --focus: var(--chrome-focus);
+}
+
+.launcher:hover { background: var(--chrome-hover); }
+.activityDot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.panel {
+  --primary: #004ac6;
+  --on-primary: #fff;
+  --surface: #f6f7f9;
+  --paper: #fff;
+  --field: #f0f2f5;
+  --ink: #14161d;
+  --muted: #4a4f5d;
+  --line: #d2d6e0;
+  --error: #ba1a1a;
+  --focus: var(--primary);
+  width: min(360px, calc(100% - var(--right) - max(var(--gutter), env(safe-area-inset-left))));
+  height: 27rem;
+  max-width: none;
+  max-height: calc(100vh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  max-height: calc(100dvh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  margin: 0;
+  /* Keep the controls reachable on very short screens, even with alerts and files. */
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .8125rem;
+  line-height: 1.125rem;
+}
+
+:global(.dark) .launcher { --warning: #fbc86a; }
+:global(.dark) .panel {
+  --primary: #adc6ff;
+  --on-primary: #002d75;
+  --surface: #101218;
+  --paper: #181b23;
+  --field: #20242e;
+  --ink: #edf0f7;
+  --muted: #b6bece;
+  --line: #3a4150;
+  --error: #ffb4ab;
+}
+
+.launcher:focus-visible,
+.panel :is(button, a, textarea):focus-visible,
+.attach:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.headerButton {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--chrome-muted);
+}
+
+.headerButton:is(:hover, [aria-expanded="true"]),
+.historyRow:is(:hover, [aria-current="true"]) {
+  background: var(--chrome-hover);
+  color: var(--on-chrome);
+}
+
+.history {
+  border: 1px solid var(--chrome-hover);
+  border-radius: 6px;
+}
+
+.historyList {
+  max-height: min(9rem, 25vh);
+  max-height: min(9rem, 25dvh);
+}
+
+.historyRow { border-radius: 6px; }
+.context {
+  color: var(--muted);
+  font: 500 .75rem/1rem var(--stitch-mono, var(--font-geist-mono)), monospace;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.muted { color: var(--muted); }
+.error { color: var(--error); }
+
+.userMessage {
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sentFiles {
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.agentMessage {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.agentMessage a {
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.fileChip,
+.input {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+}
+
+.fileChip:hover { border-color: var(--muted); }
+.input::placeholder { color: var(--muted); }
+
+@media (pointer: coarse) {
+  .input { font-size: 1rem; }
+}
+
+.attach {
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.attach:not(:has(:disabled)):hover {
+  background: var(--field);
+  color: var(--ink);
+}
+
+.attach:has(:disabled) {
+  opacity: .5;
+  cursor: default;
+}
+
+.send > span {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.send:not(:disabled):hover > span { opacity: .9; }
+.send:disabled > span { opacity: .4; }

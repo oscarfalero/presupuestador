@@ -1,53 +1,138 @@
 "use client";
 
-import { selectActiveBudget, useBudgetStore } from "@/lib/store";
-import { useStrings } from "@/lib/locale";
+import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
+import type { Budget, BudgetItem } from "@/lib/budget-types";
+import { missingDocTexts } from "@/lib/calc";
+import { formatDateTime } from "@/lib/format";
+import { useBudgetStore } from "@/lib/store";
+import { useLocale, useStrings } from "@/lib/locale";
 import { InlineText } from "./inline-fields";
 import { AccountMenu } from "./AccountMenu";
 import { SyncBadge } from "./SyncBadge";
+import styles from "./BudgetEditor.module.css";
+
+type ExportKind = "excel" | "pdf";
 
 interface EditorHeaderProps {
-  exporting: null | "excel" | "pdf";
-  onExportExcel: () => void;
-  onExportPdf: () => void;
+  budget: Budget;
+  unpriced: BudgetItem[];
+  exporting: ExportKind | null;
+  exportError: boolean;
+  onExport: (kind: ExportKind) => void;
 }
 
-/** Title, account menu and the Excel/PDF export actions. */
-export function EditorHeader({ exporting, onExportExcel, onExportPdf }: EditorHeaderProps) {
-  const { setMeta } = useBudgetStore();
-  const budget = useBudgetStore(selectActiveBudget);
+function HeaderIcon({ kind }: { kind: "back" | "download" | "chevron" | "warning" }) {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {kind === "back" ? <path d="m12 5-7 7 7 7M5 12h14" /> : null}
+      {kind === "download" ? <path d="M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4" /> : null}
+      {kind === "chevron" ? <path d="m7 10 5 5 5-5" /> : null}
+      {kind === "warning" ? <path d="M12 3 2 21h20L12 3Zm0 7v4m0 3h.01" /> : null}
+    </svg>
+  );
+}
+
+function focusField(navId: string) {
+  const target = document.querySelector<HTMLElement>(`[data-nav-id="${CSS.escape(navId)}"]`);
+  if (!target) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "center" });
+  target.focus({ preventScroll: true });
+}
+
+export function EditorHeader({ budget, unpriced, exporting, exportError, onExport }: EditorHeaderProps) {
+  const setMeta = useBudgetStore((s) => s.setMeta);
   const t = useStrings();
-  if (!budget) return null;
+  const locale = useLocale();
+  const missingTexts = missingDocTexts(budget);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportRegion = useRef<HTMLDivElement>(null);
+  const exportTrigger = useRef<HTMLButtonElement>(null);
+  const exportId = useId();
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!exportRegion.current?.contains(event.target as Node)) setExportOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [exportOpen]);
 
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 max-md:flex-col max-md:items-stretch max-md:gap-3">
-      <div className="min-w-0 flex-1">
-        <InlineText
-          value={budget.name}
-          onCommit={(name) => setMeta({ name })}
-          ariaLabel={t["budget.name"]}
-          required
-          navId="meta:name"
-          className="text-3xl font-semibold tracking-tight max-md:text-2xl"
-        />
-      </div>
-      <div className="flex items-center gap-2 max-md:flex-wrap">
-        <SyncBadge />
-        <AccountMenu />
-        <button
-          className="cursor-pointer rounded-full bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200 max-md:min-h-11 max-md:flex-1 max-md:px-3"
-          disabled={exporting !== null}
-          onClick={onExportExcel}
-        >
-          {exporting === "excel" ? t["header.preparing"] : t["header.exportExcel"]}
-        </button>
-        <button
-          className="cursor-pointer rounded-full border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800 max-md:min-h-11 max-md:flex-1 max-md:px-3"
-          disabled={exporting !== null}
-          onClick={onExportPdf}
-        >
-          {exporting === "pdf" ? t["header.preparingPdf"] : t["header.exportPdf"]}
-        </button>
+    <header className={styles.header}>
+      <div className={styles.headerInner}>
+        <div className={styles.context}>
+          <div className={styles.breadcrumb}>
+            <Link href="/" className={styles.back}><HeaderIcon kind="back" />{t["budgets.title"]}</Link>
+            <span className={styles.separator} aria-hidden="true">/</span>
+            <h1 className={styles.title} aria-label={budget.name}>
+              <InlineText
+                value={budget.name}
+                onCommit={(name) => setMeta({ name })}
+                ariaLabel={t["budget.name"]}
+                required
+                navId="meta:name"
+              />
+            </h1>
+            <SyncBadge />
+          </div>
+          {unpriced.length || missingTexts.length ? (
+            <div className={styles.warnings}>
+              {unpriced.length ? (
+                <button type="button" className={styles.warning} title={t["unpriced.scrollHint"]} onClick={() => {
+                  const first = unpriced[0];
+                  focusField(`item:${first.id}:${first.quantity === 0 ? "qty" : "price"}`);
+                }}>
+                  <HeaderIcon kind="warning" />
+                  {unpriced.length} {t[unpriced.length === 1 ? "unpriced.pill.one" : "unpriced.pill.other"]}
+                </button>
+              ) : null}
+              {missingTexts.length ? (
+                <button type="button" className={styles.warning} title={t["doctexts.scrollHint"]} onClick={() => focusField(`meta:${missingTexts[0]}`)}>
+                  <HeaderIcon kind="warning" />
+                  {missingTexts.map((field) => t[`section.${field}`]).join(", ")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <div className={styles.headerActions}>
+          {budget.updatedAt ? <span className={styles.edited}>{t["meta.lastModified"]}: {formatDateTime(budget.updatedAt, locale)}</span> : null}
+          <div
+            className={styles.export}
+            ref={exportRegion}
+            onBlur={(event) => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExportOpen(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && exportOpen) {
+                event.stopPropagation();
+                setExportOpen(false);
+                exportTrigger.current?.focus();
+              }
+            }}
+          >
+            <button type="button" ref={exportTrigger} className={styles.primary} aria-expanded={exportOpen} aria-controls={exportId} aria-disabled={exporting ? true : undefined}
+              onClick={() => { if (!exporting) setExportOpen((shown) => !shown); }}>
+              <HeaderIcon kind="download" />
+              {exporting ? t[exporting === "pdf" ? "header.preparingPdf" : "header.preparing"] : t["header.export"]}
+              <HeaderIcon kind="chevron" />
+            </button>
+            <div id={exportId} className={styles.exportOptions} hidden={!exportOpen}>
+              {(["pdf", "excel"] as const).map((kind) => (
+                <button key={kind} type="button" onClick={() => {
+                  setExportOpen(false);
+                  exportTrigger.current?.focus();
+                  onExport(kind);
+                }}>{t[kind === "pdf" ? "header.exportPdf" : "header.exportExcel"]}</button>
+              ))}
+            </div>
+          </div>
+          <AccountMenu workspace placement="header" />
+        </div>
+        {exportError ? <p className={styles.exportError} role="alert">{t["header.exportError"]}</p> : null}
       </div>
     </header>
   );

@@ -1,15 +1,16 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { stitchFonts } from "@/app/stitch-fonts";
 import { useLocale } from "@/lib/locale";
 import type { ManagedTurnFailure } from "@/lib/managed-chat";
 import { managedNavigationTarget } from "@/lib/managed-navigation";
 import { useBudgetStore } from "@/lib/store";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
 import { AssistantReplyText } from "./AssistantReplyText";
+import styles from "./ManagedBudgetChat.module.css";
 
 const endpoint = "/api/managed-chat";
 const limits = { file: 2_500_000, total: 3_500_000, count: 3 };
@@ -19,14 +20,16 @@ type Turn = { id: string; message: string; files: { name: string }[]; state: "pe
   reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
-const headerButton = "grid size-11 shrink-0 place-items-center rounded-lg hover:bg-zinc-100 aria-expanded:bg-zinc-100 dark:hover:bg-zinc-800 dark:aria-expanded:bg-zinc-800";
 const iconPaths = {
+  sparkle: "M9 3l1.8 4.7L15.5 9.5l-4.7 1.8L9 16l-1.8-4.7-4.7-1.8 4.7-1.8L9 3ZM18 3v4m-2-2h4m-2 9v6m-3-3h6",
   new: "M12 5v14M5 12h14",
   conversations: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
-  send: "m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13",
+  minimize: "M6 12h12",
+  attach: "M16 7v9a4 4 0 0 1-8 0V6a2.5 2.5 0 0 1 5 0v9a1 1 0 0 1-2 0V7",
+  send: "M12 19V5m-6 6 6-6 6 6",
 };
 function ChatIcon({ name }: { name: keyof typeof iconPaths }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-[18px] shrink-0">
     <path d={iconPaths[name]} />
   </svg>;
 }
@@ -256,7 +259,10 @@ function Session({ scope }: { scope: BudgetScope }) {
   return <>
     {eligible && !open && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id}
       onClick={() => { dialog.current?.show(); setOpen(true); composer.current?.focus(); }}
-      className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex min-h-11 items-center gap-2 rounded-full bg-zinc-900 px-4 text-sm font-medium text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900"><span aria-hidden="true">🧠</span>{t.assistant}</button>}
+      className={`${stitchFonts} ${styles.launcher} z-40 flex min-h-11 items-center gap-2 rounded-full px-6 text-sm font-medium shadow-lg`}>
+      <ChatIcon name="sparkle" />{t.assistant}
+      {submitted && <span className={styles.activityDot} aria-hidden="true" />}
+    </button>}
     <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => { setOpen(false); setShowConversations(false); requestAnimationFrame(() => launcher.current?.focus()); }}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -265,45 +271,47 @@ function Session({ scope }: { scope: BudgetScope }) {
         setShowConversations(false);
         conversationToggle.current?.focus();
       }}
-      className="fixed inset-auto right-3 bottom-[max(.75rem,env(safe-area-inset-bottom))] z-50 m-0 h-[min(34rem,calc(100dvh-1.5rem))] max-h-none w-[min(26rem,calc(100%-1.5rem))] max-w-none flex-col overflow-hidden rounded-2xl bg-white text-zinc-950 shadow-[0_12px_42px_-14px_#0005] open:flex dark:bg-zinc-900 dark:text-zinc-100 sm:right-6 sm:bottom-6">
-      <header className="shrink-0 border-b border-zinc-200 px-4 py-1 dark:border-zinc-700">
-        <div className="flex min-h-12 items-center gap-1">
-          <h2 id={`${id}-title`} className="mr-auto flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true">🧠</span>{t.assistant}</h2>
-          <button type="button" className={headerButton} aria-label={t.fresh} title={t.fresh}
+      className={`${stitchFonts} ${styles.panel} z-50 flex-col overscroll-contain shadow-xl open:flex`}>
+      <header className={`${styles.header} shrink-0 px-3 py-1`}>
+        <div className="flex items-center">
+          <h2 id={`${id}-title`} className="mr-auto flex items-center gap-2 pl-1 text-base font-semibold"><ChatIcon name="sparkle" />{t.assistant}</h2>
+          <button type="button" className={styles.headerButton} aria-label={t.fresh} title={t.fresh}
             onClick={() => { setSelected(crypto.randomUUID()); setShowConversations(false); composer.current?.focus(); }}><ChatIcon name="new" /></button>
-          <button ref={conversationToggle} type="button" className={headerButton} aria-label={t.recent} title={t.recent}
+          <button ref={conversationToggle} type="button" className={styles.headerButton} aria-label={t.recent} title={t.recent}
             aria-expanded={showConversations} aria-controls={`${id}-conversations`} onClick={() => setShowConversations((visible) => !visible)}><ChatIcon name="conversations" /></button>
-          <button type="button" className={headerButton} aria-label={t.close} title={t.close} onClick={() => dialog.current?.close()}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="size-5" aria-hidden="true"><path d="M6 12h12" /></svg>
+          <button type="button" className={styles.headerButton} aria-label={t.close} title={t.close} onClick={() => dialog.current?.close()}>
+            <ChatIcon name="minimize" />
           </button>
         </div>
-        <section id={`${id}-conversations`} hidden={!showConversations} aria-labelledby={`${id}-conversations-title`} className="mb-2 rounded-lg border border-zinc-200 p-1 text-sm dark:border-zinc-700">
+        <section id={`${id}-conversations`} hidden={!showConversations} aria-labelledby={`${id}-conversations-title`} className={`${styles.history} mb-2 p-1 text-sm`}>
           <h3 id={`${id}-conversations-title`} className="px-2 pt-1 pb-1 font-semibold">{t.recent}</h3>
-          {chats.length === 0 ? <p className="px-2 pb-2 text-zinc-600 dark:text-zinc-300">{t.empty}</p> :
-            <ul className="max-h-[min(9rem,25dvh)] overflow-auto overscroll-contain">
+          {chats.length === 0 ? <p className="px-2 pb-2">{t.empty}</p> :
+            <ul className={`${styles.historyList} overflow-auto overscroll-contain`}>
               {chats.map((chat) => <li key={chat.id}><button type="button" aria-current={chat.id === selected ? "true" : undefined}
-                className="min-h-11 w-full rounded-md px-2 py-1 text-left [overflow-wrap:anywhere] hover:bg-zinc-100 aria-[current=true]:bg-zinc-100 aria-[current=true]:font-medium dark:hover:bg-zinc-800 dark:aria-[current=true]:bg-zinc-800"
+                className={`${styles.historyRow} block min-h-11 w-full px-2 py-1 text-left [overflow-wrap:anywhere] aria-[current=true]:font-medium`}
                 onClick={() => { setSelected(chat.id); setShowConversations(false); conversationToggle.current?.focus(); }}>{chat.title}</button></li>)}
             </ul>}
         </section>
-        {activeName && <p className="mb-1 truncate text-xs text-zinc-600 dark:text-zinc-300">{locale === "es" ? "Presupuesto abierto" : "Open budget"}: {activeName}</p>}
       </header>
-      <div ref={log} className="min-h-0 flex-1 space-y-4 overflow-auto overscroll-contain px-4 py-4 text-sm leading-relaxed" aria-label={t.recent}>
-        {!display.length && <div className="pt-3"><p className="text-base font-semibold">{t.intro}</p><p className="mt-2 text-zinc-600 dark:text-zinc-400">{t.hint}</p></div>}
+      {activeName && <p className={`${styles.context} shrink-0 truncate px-4 pt-4`}>{locale === "es" ? "Presupuesto abierto" : "Open budget"}: {activeName}</p>}
+      <div ref={log} className={`min-h-16 flex-1 space-y-3 overflow-auto overscroll-contain px-4 pb-4 ${activeName ? "pt-3" : "pt-4"}`} aria-label={t.recent}>
+        {!display.length && <div><p className="text-base font-semibold">{t.intro}</p><p className={`${styles.muted} mt-2`}>{t.hint}</p></div>}
         {display.map((turn) => {
           const destination = managedNavigationTarget(turn.reply);
-          return <div key={turn.id} className="space-y-2">
-          <div className="ml-auto max-w-[88%] rounded-2xl bg-zinc-100 px-3 py-2 dark:bg-zinc-800">
+          return <div key={turn.id} className="space-y-3">
+          <div className={`${styles.userMessage} ml-auto w-fit max-w-[88%] space-y-2 p-3`}>
+            {turn.files.length > 0 && <p className={`${styles.sentFiles} flex items-start gap-1 px-2 py-1 text-xs [overflow-wrap:anywhere]`}>
+              <ChatIcon name="attach" /><span className="min-w-0">{turn.files.map((file) => file.name).join(" · ")}</span>
+            </p>}
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.message}</p>
-            {turn.files.length > 0 && <p className="mt-1 text-xs text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-400">{turn.files.map((file) => file.name).join(" · ")}</p>}
           </div>
-          {turn.reply && <div className="pr-4">
+          {turn.reply && <div className={`${styles.agentMessage} w-fit max-w-[92%] p-3`}>
             <AssistantReplyText message={turn.reply.message} />
             {turn.reply.writeStatus === "conflict" && <p>{t.conflict}</p>}
             {turn.reply.writeStatus === "rejected" && <p>{t.rejected}</p>}
             {destination && <p className="mt-1 font-medium">{turn.reply.version ? `${t.saved} ${turn.reply.version}. ` : ""}<Link href={destination} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
           </div>}
-          {turn.state === "failed" && <div className="space-y-1 text-sm text-red-700 dark:text-red-300">
+          {turn.state === "failed" && <div className={`${styles.error} space-y-1`}>
             {turn.failure ? <>
               <p className="font-medium">{failures[turn.failure]} {failures.unchanged}</p>
               <p>{["session_expired", "action_required", "timed_out", "dispatch_failed", "budget_changed"].includes(turn.failure) ? failures.newChat : failures.retry}
@@ -313,28 +321,25 @@ function Session({ scope }: { scope: BudgetScope }) {
         </div>;
         })}
       </div>
-      <div className="shrink-0 border-t border-zinc-200 p-3 dark:border-zinc-700">
+      <div className={`${styles.footer} shrink-0 px-3 py-2`}>
         <div role="status">
-          {open && working && <p className="mb-2 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-            <picture className="shrink-0">
-              <source media="(prefers-reduced-motion: no-preference)" type="image/webp" srcSet="/noto-emoji/sparkles-animated.webp" />
-              <Image src="/noto-emoji/sparkles-static.png" alt="" width={20} height={20} unoptimized />
-            </picture>
+          {open && working && <p className={`${styles.muted} mb-2 flex items-center gap-2 text-xs`}>
+            <span className="motion-safe:animate-pulse"><ChatIcon name="sparkle" /></span>
             {t.working}
           </p>}
           {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
         </div>
-        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className="mb-2 text-sm text-red-700 dark:text-red-300">{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+        {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
         <form onSubmit={(event) => void send(event)} className="space-y-2">
-          {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className="text-xs text-zinc-600 dark:text-zinc-300">{attachmentsBetaCopy[locale].hint}</p>}
-          {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`}>
+          {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
+          {draft.files.length > 0 && <ul className="flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
             <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
-              className="min-h-8 max-w-56 truncate rounded-md bg-zinc-100 px-2 text-xs dark:bg-zinc-800">{file.name} ×</button></li>)}</ul>}
-          <div className="flex items-center gap-1 rounded-xl border border-zinc-300 bg-zinc-50 p-1.5 dark:border-zinc-700 dark:bg-zinc-800/60">
-            {canAttach && <label title={t.upload} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md focus-within:ring-2 focus-within:ring-zinc-500">
+              className={`${styles.fileChip} flex min-h-8 max-w-full items-center gap-1 px-2 text-xs`}><span className="truncate">{file.name}</span><span aria-hidden="true">×</span></button></li>)}</ul>}
+          <div className="flex items-center gap-1">
+            {canAttach && <label title={t.upload} className={`${styles.attach} grid size-11 shrink-0 place-items-center`}>
               <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} aria-describedby={attachmentsNewChatOnly ? `${id}-attachments-hint` : undefined} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
                 onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
-              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m9 13 5-5a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l8-8" strokeLinecap="round" /></svg>
+              <ChatIcon name="attach" />
             </label>}
             <label className="sr-only" htmlFor={`${id}-input`}>{t.input}</label>
             <textarea id={`${id}-input`} ref={composer} value={draft.message} rows={2} maxLength={2000} placeholder={t.input}
@@ -345,9 +350,9 @@ function Session({ scope }: { scope: BudgetScope }) {
               }} onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
-              }} className="min-w-0 flex-1 resize-none rounded-md bg-transparent p-2 text-base" />
+              }} className={`${styles.input} min-w-0 flex-1 resize-none px-3 py-1`} />
             <button type="submit" aria-label={t.send} title={t.send} disabled={(working && !replaceTurnId) || !draft.message.trim()}
-              className="grid size-11 shrink-0 place-items-center rounded-lg bg-zinc-900 text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"><ChatIcon name="send" /></button>
+              className={`${styles.send} grid size-11 shrink-0 place-items-center rounded-full`}><span><ChatIcon name="send" /></span></button>
           </div>
         </form>
       </div>

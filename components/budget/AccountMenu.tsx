@@ -10,6 +10,7 @@ import { getBrowserClient, isCloudEnabled, sessionEmail } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
 import { useAppliedTheme } from "@/components/ThemeToggle";
 import styles from "./BudgetWorkspace.module.css";
+import editorStyles from "./BudgetEditor.module.css";
 
 function UserIcon() {
   return (
@@ -63,7 +64,7 @@ function LogoutIcon() {
   );
 }
 
-export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
+export function AccountMenu({ workspace = false, placement = "workspace" }: { workspace?: boolean; placement?: "workspace" | "header" }) {
   const name = useCompanyStore((s) => s.profile.name);
   const t = useStrings();
   const router = useRouter();
@@ -128,7 +129,7 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
         aria-controls={workspace && open ? panelId : undefined}
         aria-label={t["account.menu"]}
         title={t["account.menu"]}
-        className={workspace ? styles.accountTrigger : "flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"}
+        className={workspace ? (placement === "header" ? editorStyles.accountTrigger : styles.accountTrigger) : "flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"}
       >
         {initial || <UserIcon />}
       </button>
@@ -136,7 +137,7 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
         <div
           id={panelId}
           role={workspace ? undefined : "menu"}
-          className={`absolute z-50 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 ${workspace ? styles.accountPanel : "right-0 mt-2 max-md:right-auto max-md:left-0 max-md:max-w-[calc(100vw-2rem)]"}`}
+          className={`absolute z-50 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 ${workspace ? (placement === "header" ? editorStyles.accountPanel : styles.accountPanel) : "right-0 mt-2 max-md:right-auto max-md:left-0 max-md:max-w-[calc(100vw-2rem)]"}`}
         >
           {accountEmail ? (
             <>
