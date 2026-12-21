@@ -4,6 +4,8 @@
   --gutter: 12px;
   --right: max(var(--gutter), env(safe-area-inset-right));
   --bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  --launcher-height: 44px;
+  --dock-gap: 12px;
   --chrome: #14161d;
   --on-chrome: #f4f5f7;
   --chrome-muted: #9ca3b2;
@@ -27,7 +29,8 @@
   --focus: var(--chrome-focus);
 }
 
-.launcher:hover { background: var(--chrome-hover); }
+.launcher { min-height: var(--launcher-height); }
+.launcher:is(:hover, [aria-expanded="true"]) { background: var(--chrome-hover); }
 .activityDot {
   width: 8px;
   height: 8px;
@@ -45,13 +48,16 @@
   --ink: #14161d;
   --muted: #4a4f5d;
   --line: #d2d6e0;
-  --error: #ba1a1a;
+  --error: #a12020;
+  --error-bg: #fff1ef;
   --focus: var(--primary);
+  --panel-bottom: calc(var(--bottom) + var(--launcher-height) + var(--dock-gap));
+  bottom: var(--panel-bottom);
   width: min(360px, calc(100% - var(--right) - max(var(--gutter), env(safe-area-inset-left))));
   height: 27rem;
   max-width: none;
-  max-height: calc(100vh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
-  max-height: calc(100dvh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  max-height: calc(100vh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  max-height: calc(100dvh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
   margin: 0;
   /* Keep the controls reachable on very short screens, even with alerts and files. */
   overflow: auto;
@@ -59,8 +65,8 @@
   border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
-  font-size: .8125rem;
-  line-height: 1.125rem;
+  font-size: .875rem;
+  line-height: 1.4;
 }
 
 :global(.dark) .launcher { --warning: #fbc86a; }
@@ -74,14 +80,27 @@
   --muted: #b6bece;
   --line: #3a4150;
   --error: #ffb4ab;
+  --error-bg: #332326;
 }
 
 .launcher:focus-visible,
-.panel :is(button, a, textarea):focus-visible,
+.panel :is(button, a, textarea, .log):focus-visible,
 .attach:focus-within {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+.header { padding: 4px 12px; }
+.headerBar { display: flex; align-items: center; }
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+  padding-inline-start: 4px;
+  font: 600 1rem/1.25 var(--stitch-display, var(--stitch-body)), sans-serif;
+}
+.title:focus { outline: none; }
 
 .headerButton {
   display: grid;
@@ -111,29 +130,101 @@
 
 .historyRow { border-radius: 6px; }
 .context {
+  flex: none;
+  overflow: hidden;
+  padding: 14px 16px 3px;
   color: var(--muted);
-  font: 500 .75rem/1rem var(--stitch-mono, var(--font-geist-mono)), monospace;
-  letter-spacing: .05em;
-  text-transform: uppercase;
+  font-size: .75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context span { color: var(--ink); font-weight: 600; }
+
+.transcript { position: relative; display: flex; min-height: 5rem; flex: 1; }
+.log {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+  scrollbar-width: thin;
+}
+.panel .log:focus-visible { outline-offset: -2px; }
+.log > * + * { margin-top: 12px; }
+.latest {
+  position: absolute;
+  inset: auto 16px 10px auto;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--primary);
+  box-shadow: 0 2px 6px rgb(20 22 29 / 12%);
+}
+.latest:hover { background: var(--field); }
+.empty {
+  display: grid;
+  gap: 8px;
+  max-width: 28ch;
+  margin: clamp(4px, 3vh, 24px) auto 0;
+  text-align: center;
+}
+.emptyIcon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  justify-self: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--primary);
+}
+.emptyTitle { font: 600 1rem/1.3 var(--stitch-display, var(--stitch-body)), sans-serif; }
+.muted { color: var(--muted); }
+.error {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
 }
 
-.muted { color: var(--muted); }
-.error { color: var(--error); }
-
-.userMessage {
+.userMessage,
+.agentMessage {
+  width: fit-content;
+  padding: 10px 12px;
   border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.userMessage {
+  display: grid;
+  gap: 8px;
+  max-width: 88%;
+  margin-inline-start: auto;
   background: var(--primary);
   color: var(--on-primary);
 }
-
-.sentFiles {
+.sentFiles { display: grid; gap: 4px; }
+.sentFiles li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: 4px;
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: .75rem;
+  font-weight: 600;
 }
+.sentFiles span { min-width: 0; }
 
 .agentMessage {
+  max-width: 92%;
   border: 1px solid var(--line);
-  border-radius: 6px;
   background: var(--paper);
 }
 
@@ -143,9 +234,12 @@
 }
 
 .footer {
+  flex: none;
+  padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
+.composerRow { display: flex; align-items: center; gap: 4px; }
 
 .fileChip,
 .input {
@@ -154,7 +248,17 @@
   background: var(--field);
 }
 
+.fileChip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  max-width: 100%;
+  padding-inline: 8px;
+  font-size: .75rem;
+}
 .fileChip:hover { border-color: var(--muted); }
+.input { min-height: 44px; caret-color: var(--primary); }
 .input::placeholder { color: var(--muted); }
 
 @media (pointer: coarse) {
@@ -188,4 +292,18 @@
 }
 
 .send:not(:disabled):hover > span { opacity: .9; }
-.send:disabled > span { opacity: .4; }
+.send:disabled > span {
+  background: var(--field);
+  color: var(--muted);
+}
+
+@media (max-width: 39.99rem) {
+  .panel { width: calc(100% - var(--right) - max(var(--gutter), env(safe-area-inset-left))); }
+}
+
+@media (max-height: 28rem) {
+  .launcher,
+  .panel { --gutter: 8px; --dock-gap: 8px; }
+  .header { padding-block: 0; }
+  .context { padding-top: 8px; }
+}
