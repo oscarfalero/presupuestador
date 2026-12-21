@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -37,6 +38,15 @@ function ChatIcon({ name }: { name: keyof typeof iconPaths }) {
     <path d={iconPaths[name]} />
   </svg>;
 }
+function WorkingSparkles({ size }: { size: number }) {
+  return (
+    <picture className="shrink-0">
+      <source media="(prefers-reduced-motion: no-preference)" type="image/webp" srcSet="/noto-emoji/sparkles-animated.webp" />
+      <Image src="/noto-emoji/sparkles-static.png" alt="" width={size} height={size} unoptimized />
+    </picture>
+  );
+}
+
 const copy = {
   es: { assistant: "Agente", close: "Plegar agente", fresh: "Nuevo chat", recent: "Conversaciones", empty: "Todavía no hay conversaciones.", input: "Mensaje para el agente", send: "Enviar", upload: "Adjuntar archivos", remove: "Quitar", intro: "¿Qué quieres presupuestar?", hint: "Puedes pedir un presupuesto completo o un cambio en el que tienes abierto.", working: "El agente está trabajando…", failed: "No se pudo completar ese encargo. No se guardaron cambios.", saved: "Versión guardada", view: "Abrir presupuesto", conflict: "El presupuesto cambió entretanto. No sobrescribí nada.", rejected: "El cambio no se guardó.", error: "No se pudo confirmar el envío. El mensaje se conservó; revisa el chat antes de reenviarlo.", limit: "Hay demasiados encargos en curso o se alcanzó el límite. Inténtalo más tarde.", size: "Puedes adjuntar hasta 3 archivos de 2,5 MB cada uno (3,5 MB en total).", type: "Elige PDF, Excel (.xlsx) o fotos JPEG/PNG.", expired: "La sesión ya no está disponible. Inicia un chat nuevo.", connection: "No se pudo consultar el avance. Se volverá a intentar." },
   en: { assistant: "Agente", close: "Minimize agent", fresh: "New chat", recent: "Conversations", empty: "No conversations yet.", input: "Message to the agent", send: "Send", upload: "Attach files", remove: "Remove", intro: "What would you like to quote?", hint: "Ask for a complete quote or a change to the open budget.", working: "The agent is working…", failed: "The job could not finish. No changes were saved.", saved: "Saved version", view: "Open budget", conflict: "The budget changed while I was working. I did not overwrite it.", rejected: "The change was not saved.", error: "The submission could not be confirmed. Your message is kept; check the chat before resending.", limit: "Too many jobs are running or the limit was reached. Try again later.", size: "Attach up to 3 files: 2.5 MB per file and 3.5 MB total.", type: "Choose PDF, Excel (.xlsx), or JPEG/PNG photos.", expired: "The session is no longer available. Start a new chat.", connection: "Could not check progress. Retrying." },
@@ -331,7 +341,10 @@ function Session({ scope }: { scope: BudgetScope }) {
       className={`${stitchFonts} ${styles.panel} z-50 flex-col overscroll-contain shadow-xl open:flex`}>
       <header className={`${styles.header} shrink-0`}>
         <div className={styles.headerBar}>
-          <h2 id={`${id}-title`} ref={title} tabIndex={-1} className={styles.title}><ChatIcon name="sparkle" />{t.assistant}</h2>
+          <h2 id={`${id}-title`} ref={title} tabIndex={-1} className={styles.title}>
+            {open && working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}
+            {t.assistant}
+          </h2>
           <button type="button" className={styles.headerButton} aria-label={t.fresh} title={t.fresh}
             onClick={() => { selectChat(uid()); composer.current?.focus(); }}><ChatIcon name="new" /></button>
           <button ref={conversationToggle} type="button" className={styles.headerButton} aria-label={t.recent} title={t.recent}
@@ -408,7 +421,7 @@ function Session({ scope }: { scope: BudgetScope }) {
       <div className={styles.footer}>
         <div role="status">
           {open && working && <p className={`${styles.muted} mb-2 flex items-center gap-2 text-xs`}>
-            <span className="motion-safe:animate-pulse"><ChatIcon name="sparkle" /></span>
+            <WorkingSparkles size={20} />
             {t.working}
           </p>}
           {!working && lastState === "failed" && <span className="sr-only">{lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed}</span>}
