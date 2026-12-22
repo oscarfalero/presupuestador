@@ -4,8 +4,6 @@
   --gutter: 12px;
   --right: max(var(--gutter), env(safe-area-inset-right));
   --bottom: max(var(--gutter), env(safe-area-inset-bottom));
-  --launcher-height: 44px;
-  --dock-gap: 12px;
   --chrome: #14161d;
   --on-chrome: #f4f5f7;
   --chrome-muted: #9ca3b2;
@@ -28,8 +26,9 @@
   --focus: var(--chrome-focus);
 }
 
-.launcher { min-height: var(--launcher-height); }
-.launcher:is(:hover, [aria-expanded="true"]) { background: var(--chrome-hover); }
+.launcher { min-height: 44px; }
+.launcher:hover { background: var(--chrome-hover); }
+.panel[open] ~ .launcher { display: none; }
 
 .panel {
   --primary: #004ac6;
@@ -43,13 +42,11 @@
   --error: #a12020;
   --error-bg: #fff1ef;
   --focus: var(--primary);
-  --panel-bottom: calc(var(--bottom) + var(--launcher-height) + var(--dock-gap));
-  bottom: var(--panel-bottom);
   width: min(360px, calc(100% - var(--right) - max(var(--gutter), env(safe-area-inset-left))));
   height: 27rem;
   max-width: none;
-  max-height: calc(100vh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
-  max-height: calc(100dvh - var(--panel-bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  max-height: calc(100vh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
+  max-height: calc(100dvh - var(--bottom) - max(var(--gutter), env(safe-area-inset-top)));
   margin: 0;
   overflow: clip;
   border: 1px solid var(--line);
@@ -90,7 +87,6 @@
   padding-inline-start: 4px;
   font: 600 1rem/1.25 var(--stitch-display, var(--stitch-body)), sans-serif;
 }
-.title:focus { outline: none; }
 
 .headerButton {
   display: grid;
@@ -311,7 +307,7 @@
 
 @media (max-height: 28rem) {
   .launcher,
-  .panel { --gutter: 8px; --dock-gap: 8px; }
+  .panel { --gutter: 8px; }
   .header { padding-block: 0; }
   .context { padding-top: 8px; }
 }

@@ -129,7 +129,6 @@ function Session({ scope }: { scope: BudgetScope }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
   const conversationToggle = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -314,21 +313,6 @@ function Session({ scope }: { scope: BudgetScope }) {
   const display = submitted && !turns.some((turn) => turn.id === submitted.id) ? [...turns, submitted] : turns;
   const notice = selected ? notices[selected] : undefined;
   return <>
-    {eligible && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open}
-      aria-describedby={working ? `${id}-launcher-status` : undefined}
-      onClick={() => {
-        const panel = dialog.current;
-        if (!panel) return;
-        if (panel.open) { panel.close(); return; }
-        panel.show();
-        panel.scrollTop = 0;
-        title.current?.focus({ preventScroll: true });
-        setOpen(true);
-      }}
-      className={`${stitchFonts} ${styles.launcher} z-40 flex items-center gap-2 rounded-full px-6 text-sm font-medium shadow-lg`}>
-      {working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}{t.assistant}
-    </button>}
-    {eligible && working && <span id={`${id}-launcher-status`} hidden>{t.working}</span>}
     <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => {
       setOpen(false);
       setShowConversations(false);
@@ -344,7 +328,7 @@ function Session({ scope }: { scope: BudgetScope }) {
       className={`${stitchFonts} ${styles.panel} z-50 flex-col shadow-xl open:flex`}>
       <header className={`${styles.header} shrink-0`}>
         <div className={styles.headerBar}>
-          <h2 id={`${id}-title`} ref={title} tabIndex={-1} className={styles.title}>
+          <h2 id={`${id}-title`} className={styles.title}>
             {open && working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}
             {t.assistant}
           </h2>
@@ -461,5 +445,19 @@ function Session({ scope }: { scope: BudgetScope }) {
         </form>
       </div>
     </dialog>
+    {eligible && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open}
+      aria-describedby={working ? `${id}-launcher-status` : undefined}
+      onClick={() => {
+        const panel = dialog.current;
+        if (!panel || panel.open) return;
+        panel.show();
+        panel.scrollTop = 0;
+        composer.current?.focus({ preventScroll: true });
+        setOpen(true);
+      }}
+      className={`${stitchFonts} ${styles.launcher} z-40 flex items-center gap-2 rounded-full px-6 text-sm font-medium shadow-lg`}>
+      {working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}{t.assistant}
+    </button>}
+    {eligible && working && <span id={`${id}-launcher-status`} hidden>{t.working}</span>}
   </>;
 }
