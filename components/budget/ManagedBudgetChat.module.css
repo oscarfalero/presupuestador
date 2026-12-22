@@ -57,6 +57,35 @@
   line-height: 1.4;
 }
 
+/* Keep the exit visual only; focus and clicks return to the page immediately. */
+.panel:not([open]) {
+  pointer-events: none;
+  interactivity: inert;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel {
+    opacity: 0;
+    transform: translateY(8px) scale(.98);
+    transform-origin: bottom right;
+    transition: opacity 130ms ease-in, transform 130ms ease-in, display 130ms allow-discrete;
+  }
+
+  .panel[open] {
+    opacity: 1;
+    transform: none;
+    transition-duration: 190ms;
+    transition-timing-function: cubic-bezier(.2, .75, .25, 1);
+  }
+
+  @starting-style {
+    .panel[open] {
+      opacity: 0;
+      transform: translateY(8px) scale(.98);
+    }
+  }
+}
+
 :global(.dark) .panel {
   --primary: #adc6ff;
   --on-primary: #002d75;
