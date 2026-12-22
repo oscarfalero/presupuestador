@@ -256,9 +256,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border-color: var(--chrome-hover);
-  background: var(--chrome-hover);
-  color: var(--on-chrome);
 }
 
 .fileChip,
