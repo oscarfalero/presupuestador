@@ -209,7 +209,7 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
       <div className={styles.canvas}>
         <div className={styles.twoColumns}>
           <MetaFields budget={budget} />
-          <SummaryBlock budget={budget} unpricedCount={unpriced.length} />
+          <SummaryBlock budget={budget} chapters={chapters} unpricedCount={unpriced.length} />
         </div>
 
         <BudgetCommercialTerms budget={budget} />

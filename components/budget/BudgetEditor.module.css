@@ -130,6 +130,9 @@ textarea.documentField { resize: vertical; }
 .summaryRows { display: grid; gap: 11px; }
 .summaryRows > div, .total > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .summaryRows dt { color: var(--muted); }
+.summaryChapter dt { min-width: 0; overflow-wrap: anywhere; }
+.summaryChapter dd { max-inline-size: 50%; }
+.summaryChapter + .summarySubtotal { border-top: 1px solid var(--line); padding-block-start: 11px; }
 .summaryRows label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .summaryRows select { min-height: 30px; padding: 3px 5px; }
 .summaryRows dd, .total dd { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: end; overflow-wrap: anywhere; }

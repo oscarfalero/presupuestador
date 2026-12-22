@@ -1,14 +1,14 @@
 "use client";
 
 import { IVA_PRESETS, type Budget } from "@/lib/budget-types";
-import { budgetSubtotal, budgetTotalWithIva, isBudgetProvisional, round2 } from "@/lib/calc";
+import { budgetSubtotal, budgetTotalWithIva, chapterSubtotal, isBudgetProvisional, round2 } from "@/lib/calc";
 import { useBudgetStore } from "@/lib/store";
 import { useLocale, useStrings } from "@/lib/locale";
 import { fmt } from "@/lib/i18n";
 import { formatMoney } from "@/lib/format";
 import styles from "./BudgetEditor.module.css";
 
-export function SummaryBlock({ budget, unpricedCount }: { budget: Budget; unpricedCount: number }) {
+export function SummaryBlock({ budget, chapters, unpricedCount }: { budget: Budget; chapters: Budget["chapters"]; unpricedCount: number }) {
   const setMeta = useBudgetStore((s) => s.setMeta);
   const t = useStrings();
   const locale = useLocale();
@@ -25,7 +25,13 @@ export function SummaryBlock({ budget, unpricedCount }: { budget: Budget; unpric
       </header>
       <div className={styles.summaryBody}>
         <dl className={styles.summaryRows}>
-          <div>
+          {chapters.map((chapter) => (
+            <div key={chapter.id} className={styles.summaryChapter}>
+              <dt>{chapter.order + 1}. {chapter.title}</dt>
+              <dd>{formatMoney(chapterSubtotal(budget.items, chapter.id), locale)}</dd>
+            </div>
+          ))}
+          <div className={styles.summarySubtotal}>
             <dt>{t["meta.subtotal"]}</dt>
             <dd>{formatMoney(subtotal, locale)}</dd>
           </div>
