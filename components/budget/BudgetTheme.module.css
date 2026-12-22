@@ -9,6 +9,7 @@
   --ink: #14161d;
   --muted: #4a4f5d;
   --line: #d2d6e0;
+  --control-line: #808898;
   --sidebar: #14161d;
   --sidebar-ink: #f4f5f7;
   --sidebar-muted: #9ca3b2;
@@ -40,6 +41,7 @@
   --ink: #edf0f7;
   --muted: #b6bece;
   --line: #3a4150;
+  --control-line: #737e93;
   --success: #86efac;
   --success-bg: #163626;
   --success-ink: #b9f6cc;

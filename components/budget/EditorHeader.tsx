@@ -130,7 +130,7 @@ export function EditorHeader({ budget, unpriced, exporting, exportError, onExpor
               ))}
             </div>
           </div>
-          <AccountMenu workspace placement="header" />
+          <AccountMenu placement="header" />
         </div>
         {exportError ? <p className={styles.exportError} role="alert">{t["header.exportError"]}</p> : null}
       </div>

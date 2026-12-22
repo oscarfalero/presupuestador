@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useCompanyStore } from "@/lib/company";
 import { processLogoFile } from "@/lib/logo";
-import { useStrings } from "@/lib/locale";
+import { useLocale, useStrings } from "@/lib/locale";
 import { SettingsField, SettingsIcon } from "./SettingsFields";
 import styles from "./AccountPage.module.css";
 
@@ -13,7 +13,9 @@ export function CompanyBlock() {
   const setLogo = useCompanyStore((s) => s.setLogo);
   const clearLogo = useCompanyStore((s) => s.clearLogo);
   const t = useStrings();
+  const locale = useLocale();
   const [logoError, setLogoError] = useState(false);
+  const [logoProcessing, setLogoProcessing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const logoRequest = useRef(0);
 
@@ -23,11 +25,14 @@ export function CompanyBlock() {
     if (!file) return;
     const request = ++logoRequest.current;
     setLogoError(false);
+    setLogoProcessing(true);
     try {
       const { dataUrl, ext } = await processLogoFile(file);
       if (request === logoRequest.current) setLogo(dataUrl, ext);
     } catch {
       if (request === logoRequest.current) setLogoError(true);
+    } finally {
+      if (request === logoRequest.current) setLogoProcessing(false);
     }
   };
 
@@ -48,6 +53,7 @@ export function CompanyBlock() {
           <div className={styles.logoDetails}>
             <span className={styles.fieldLabel}>{t["company.logo"]}</span>
             <p>{t["company.logoFormats"]}</p>
+            <p role="status">{logoProcessing ? (locale === "es" ? "Procesando el logo…" : "Processing logo…") : ""}</p>
           </div>
           <button type="button" className={styles.secondary} onClick={() => {
             if (profile.logoDataUrl) clearLogo();

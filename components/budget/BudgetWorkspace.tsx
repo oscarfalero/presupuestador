@@ -51,7 +51,7 @@ export function BudgetWorkspace({ children, onCreate, createRef, blocked = false
         </div>
         {!blocked && (
           <div className={styles.sidebarAccount}>
-            <AccountMenu workspace sidebarStatus={{ status, label: statusLabel }} />
+            <AccountMenu sidebarStatus={{ status, label: statusLabel }} />
           </div>
         )}
       </aside>

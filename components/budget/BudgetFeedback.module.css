@@ -1,0 +1,45 @@
+.gate, .notice, .toast {
+  composes: theme from "./BudgetTheme.module.css";
+  font: 400 14px/1.5 var(--body);
+}
+.gate, .notice {
+  width: min(100% - 28px, 1104px);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.gate { padding-block: 36px; color: var(--muted); }
+.notice {
+  margin-block: 12px;
+  padding: 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--warning-bg));
+  border-radius: var(--radius-panel);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.notice li { border-top: 1px solid currentColor; }
+.action { min-height: 44px; cursor: pointer; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+.toast {
+  position: fixed;
+  z-index: 50;
+  inset: auto auto max(72px, calc(env(safe-area-inset-bottom) + 60px)) 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+}
+.message { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo, .dismiss { flex: none; min-height: 44px; border-radius: 999px; cursor: pointer; }
+.undo { padding-inline: 12px; background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.undo:hover { background: color-mix(in srgb, var(--primary) 88%, var(--ink)); }
+.dismiss { width: 44px; color: var(--muted); }
+.dismiss:hover { background: var(--panel-low); color: var(--ink); }
+:is(.gate, .notice, .toast) button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

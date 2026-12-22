@@ -8,6 +8,7 @@ import { useStrings } from "@/lib/locale";
 import { mergePersistedState, useBudgetStore } from "@/lib/store";
 import { getBrowserClient } from "@/lib/supabase";
 import { useSyncStore } from "@/lib/sync-status";
+import styles from "./BudgetFeedback.module.css";
 import {
   acknowledgeBudget, fetchBudgetPage, nextBudgetMutation, orderVersionedRows,
   parseBudgetChangeHint, reconcileBudgetVersion, stageBudget,
@@ -379,17 +380,19 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
 
   if (!notice.blocked.length && !notice.error && !notice.storageError) return null;
   return (
-    <aside className="mx-auto w-full max-w-5xl space-y-2 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+    <aside className={styles.notice}>
       <p role="status">{notice.blocked.length ? t["sync.conflict"] : notice.storageError ? t["sync.storageError"] : t["sync.pendingError"]}</p>
-      {notice.error && <button type="button" className="min-h-8 underline" onClick={() => actions.current?.retry()}>{t["sync.retry"]}</button>}
-      {(notice.storageError || notice.error || notice.blocked.length > 0) && <button type="button" className="min-h-8 underline" onClick={() => actions.current?.download()}>{t["sync.downloadDrafts"]}</button>}
+      <div className={styles.actions}>
+        {notice.error && <button type="button" className={styles.action} onClick={() => actions.current?.retry()}>{t["sync.retry"]}</button>}
+        <button type="button" className={styles.action} onClick={() => actions.current?.download()}>{t["sync.downloadDrafts"]}</button>
+      </div>
       {!!notice.blocked.length && (
-        <ul className="space-y-2">
+        <ul>
           {notice.blocked.map(({ id, name, canCopy, reason }) => (
-            <li key={id} className="flex flex-wrap items-center gap-x-4">
+            <li key={id} className={styles.actions}>
               <span>{name}{reason === "invalid" ? ` — ${t["sync.invalidDraft"]}` : ""}</span>
-              {canCopy && reason === "conflict" && <button type="button" className="min-h-8 underline" aria-label={`${t["sync.keepCopy"]}: ${name}`} onClick={() => actions.current?.recover(id, true, t["budgets.copySuffix"])}>{t["sync.keepCopy"]}</button>}
-              <button type="button" className="min-h-8 underline" aria-label={`${t["sync.useSaved"]}: ${name}`} onClick={() => actions.current?.recover(id, false, "")}>{t["sync.useSaved"]}</button>
+              {canCopy && reason === "conflict" && <button type="button" className={styles.action} aria-label={`${t["sync.keepCopy"]}: ${name}`} onClick={() => actions.current?.recover(id, true, t["budgets.copySuffix"])}>{t["sync.keepCopy"]}</button>}
+              <button type="button" className={styles.action} aria-label={`${t["sync.useSaved"]}: ${name}`} onClick={() => actions.current?.recover(id, false, "")}>{t["sync.useSaved"]}</button>
             </li>
           ))}
         </ul>

@@ -1,6 +1,6 @@
 # Chat gestionado: presupuestos por conversación
 
-**Asistente** abre un panel flotante que se puede plegar sin bloquear el listado ni el editor. El presupuesto abierto aporta el contexto; desde el listado se puede crear uno nuevo. El agente pregunta si el pedido no es claro. Cuando guarda un cambio, lo hace sobre el presupuesto oficial y el editor se actualiza. No hay un paso de aprobación de propuestas. Un precio, cantidad o IVA pendiente produce un total provisional. El editor manual sigue disponible incluso cuando el chat está desactivado.
+**Agente** abre un panel flotante que se puede plegar sin bloquear el listado ni el editor. El presupuesto abierto aporta el contexto; desde el listado se puede crear uno nuevo. El agente pregunta si el pedido no es claro. Cuando guarda un cambio, lo hace sobre el presupuesto oficial y el editor se actualiza. No hay un paso de aprobación de propuestas. Un precio, cantidad o IVA pendiente produce un total provisional. El editor manual sigue disponible incluso cuando el chat está desactivado.
 
 ## Probar el chat en un entorno aislado
 

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { stitchFonts } from "@/app/stitch-fonts";
 import { uid } from "@/lib/budget-types";
 import { useLocale } from "@/lib/locale";
@@ -20,6 +20,7 @@ type Chat = { id: string; title: string };
 type Turn = { id: string; message: string; files: { name: string }[]; state: "pending" | "completed" | "failed" | "superseded";
   canRevise?: boolean; revising?: boolean; failure?: ManagedTurnFailure | null;
   reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
+type ChatList = { chats: Chat[]; attachments?: boolean; attachmentsNewChatOnly?: boolean };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
 const iconPaths = {
@@ -115,6 +116,74 @@ export function ManagedBudgetChat() {
 }
 
 function Session({ scope }: { scope: BudgetScope }) {
+  const [access, setAccess] = useState<{ list: ChatList; controller: AbortController } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
+    void fetch(endpoint, { headers, cache: "no-store", signal: controller.signal }).then(async (result) => {
+      if (!result.ok || result.redirected) return;
+      const list = await result.json() as ChatList;
+      if (!controller.signal.aborted) setAccess({ list, controller });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [scope.userId, scope.accountId]);
+
+  const onAccessLost = useCallback(() => setAccess(null), []);
+  return access ? <ChatSession scope={scope} list={access.list} controller={access.controller} onAccessLost={onAccessLost} /> : null;
+}
+
+function accessLost(response: Response, status?: string) {
+  return response.redirected || response.status === 401 || status === "disabled";
+}
+
+// A timed-out POST may still insert the turn after a successful history read.
+const TURN_LOOKUP_WINDOW = 45_000;
+
+function ChatPoller({ chat, requestId, lookUntil, scope: { userId, accountId }, session, onAccessLost, onHistory }: {
+  chat: string;
+  requestId?: string;
+  lookUntil?: number;
+  scope: BudgetScope;
+  session: AbortSignal;
+  onAccessLost: () => void;
+  onHistory: (chat: string, requestId: string | undefined, history: Turn[] | null, looking: boolean) => void;
+}) {
+  useEffect(() => {
+    const controller = new AbortController();
+    const lifetime = AbortSignal.any([controller.signal, session]);
+    const headers = { "X-Budget-User": userId, "X-Budget-Account": accountId };
+    let next: ReturnType<typeof setTimeout>;
+    async function read() {
+      if (lifetime.aborted) return;
+      try {
+        const response = await fetch(`${endpoint}?${new URLSearchParams({ chat })}`, { headers, cache: "no-store",
+          signal: AbortSignal.any([lifetime, AbortSignal.timeout(25_000)]) });
+        const status = response.status === 404 ? (await response.json() as { status?: string }).status : undefined;
+        if (lifetime.aborted) return;
+        // Unlike POST, a GET 403 can only come from the access gate.
+        if (response.status === 403 || accessLost(response, status)) { onAccessLost(); return; }
+        if (!response.ok && response.status !== 404) throw new Error("Unavailable");
+        const history = response.ok ? (await response.json() as { turns: Turn[] }).turns : [];
+        if (lifetime.aborted) return;
+        const looking = Boolean(lookUntil && Date.now() < lookUntil && !history.some((turn) => turn.id === requestId));
+        onHistory(chat, requestId, history, looking);
+        if (looking || history.some((turn) => turn.state === "pending")) next = setTimeout(read, 2600);
+      } catch {
+        if (!lifetime.aborted) {
+          onHistory(chat, requestId, null, Boolean(lookUntil && Date.now() < lookUntil));
+          next = setTimeout(read, 5000);
+        }
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(next); };
+  }, [chat, requestId, lookUntil, userId, accountId, session, onAccessLost, onHistory]);
+  return null;
+}
+
+function ChatSession({ scope, list, controller, onAccessLost }: {
+  scope: BudgetScope; list: ChatList; controller: AbortController; onAccessLost: () => void;
+}) {
   const locale = useLocale();
   const t = copy[locale];
   const ui = panelCopy[locale];
@@ -135,77 +204,81 @@ function Session({ scope }: { scope: BudgetScope }) {
   const followLatest = useRef(true);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const reported = useRef(new Set<string>());
-  const requests = useRef(new Set<string>());
+  const requests = useRef(new Map<string, { id: string; posting: boolean; draft?: Draft }>());
   const navigation = useRef<{ id: string; chat: string; from: string } | null>(null);
-  const [available, setAvailable] = useState(false);
-  const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
-  const [attachmentsNewChatOnly, setAttachmentsNewChatOnly] = useState(false);
+  const [attachmentsEnabled, setAttachmentsEnabled] = useState(list.attachments === true);
+  const attachmentsNewChatOnly = list.attachmentsNewChatOnly === true;
   const [open, setOpen] = useState(false);
-  const [chats, setChats] = useState<Chat[]>([]);
+  const [chats, setChats] = useState(list.chats);
   const [showConversations, setShowConversations] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState(() => list.chats[0]?.id ?? uid());
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [sending, setSending] = useState<Partial<Record<string, Turn>>>({});
   const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope" | "attachments_disabled" | "attachments_new_chat">>>({});
-  const [offlineChat, setOfflineChat] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  const draft = selected ? drafts[selected] ?? blank : blank;
-  const turns = selected ? threads[selected] ?? [] : [];
-  const submitted = selected ? sending[selected] : undefined;
+  const [offlineChats, setOfflineChats] = useState<ReadonlySet<string>>(() => new Set());
+  const [checks, setChecks] = useState<Record<string, { id: string; needed: boolean; lookUntil?: number }>>({});
+  const draft = drafts[selected] ?? blank;
+  const turns = threads[selected] ?? [];
+  const submitted = sending[selected];
   const pending = turns.find((turn) => turn.state === "pending");
   const workingTurnId = (submitted ?? pending)?.id;
   const working = workingTurnId !== undefined;
-  const shouldRead = open || working;
+  const pendingChats = Object.keys(threads).filter((chat) => threads[chat].some((turn) => turn.state === "pending"));
+  const checking = Boolean(checks[selected]?.needed && checks[selected]?.lookUntil);
+  const launcherWorking = pendingChats.length > 0 || Object.values(sending).some(Boolean) ||
+    Object.values(checks).some((check) => check.needed && check.lookUntil);
+  const polledChats = new Set(pendingChats);
+  for (const chat in checks) if (checks[chat].needed) polledChats.add(chat);
+  if (open && eligible) polledChats.add(selected);
   const hasHistory = chats.some((chat) => chat.id === selected);
-  const loadingHistory = selected !== null && hasHistory && !threads[selected];
-  const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !chats.some((chat) => chat.id === selected)));
+  const loadingHistory = hasHistory && !threads[selected];
+  const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !hasHistory));
   const replaceTurnId = !submitted && pending?.canRevise && !draft.files.length ? pending.id : undefined;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
-    void fetch(endpoint, { headers, cache: "no-store", signal: controller.signal }).then(async (result) => {
-      if (!result.ok) return;
-      const data = await result.json() as { chats: Chat[]; attachments?: boolean; attachmentsNewChatOnly?: boolean };
-      if (controller.signal.aborted) return;
-      setChats(data.chats);
-      setAttachmentsEnabled(data.attachments === true);
-      setAttachmentsNewChatOnly(data.attachmentsNewChatOnly === true);
-      setSelected((value) => value ?? data.chats[0]?.id ?? uid());
-      setAvailable(true);
-    }).catch(() => undefined);
-    return () => controller.abort();
-  }, [scope]);
+  const revokeAccess = useCallback(() => {
+    controller.abort();
+    navigation.current = null;
+    onAccessLost();
+  }, [controller, onAccessLost]);
 
-  useEffect(() => {
-    if (!selected || !shouldRead || !eligible) return;
-    const chat = selected;
-    const controller = new AbortController();
-    let next: ReturnType<typeof setTimeout>;
-    const headers = { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId };
-    async function read() {
-      try {
-        const response = await fetch(`${endpoint}?chat=${chat}`, { headers, cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]) });
-        if (!response.ok && response.status !== 404) throw new Error("Unavailable");
-        const history = response.ok ? (await response.json() as { turns: Turn[] }).turns : [];
-        if (controller.signal.aborted) return;
-        setOfflineChat((value) => value === chat ? null : value);
-        setThreads((value) => ({ ...value, [chat]: history }));
-        for (const turn of history) {
-          if (turn.reply?.budgetId && turn.reply.version && !reported.current.has(turn.id)) {
-            reported.current.add(turn.id);
-            useSyncStore.getState().reportSavedBudget({ ...scope, id: turn.reply.budgetId, version: turn.reply.version });
-          }
-        }
-        if (history.some((turn) => turn.state === "pending")) next = setTimeout(read, 2600);
-      } catch {
-        if (!controller.signal.aborted) { setOfflineChat(chat); next = setTimeout(read, 5000); }
+  const { userId, accountId } = scope;
+  const receiveHistory = useCallback((chat: string, requestId: string | undefined, history: Turn[] | null, looking: boolean) => {
+    const request = requests.current.get(chat);
+    if (request?.posting || request?.id !== requestId) return;
+    setOfflineChats((value) => {
+      if (value.has(chat) === (history === null)) return value;
+      const next = new Set(value);
+      if (history) next.delete(chat);
+      else next.add(chat);
+      return next;
+    });
+    if (!looking) {
+      setChecks((value) => value[chat]?.needed ? { ...value, [chat]: { ...value[chat], needed: false } } : value);
+      if (navigation.current?.chat === chat && navigation.current.id === requestId && !history?.some((turn) => turn.id === requestId)) {
+        navigation.current = null;
       }
     }
-    void read();
-    return () => { controller.abort(); clearTimeout(next); };
-  }, [selected, shouldRead, eligible, scope, revision]);
+    if (!history) return;
+    const received = request?.draft && history.find((turn) => turn.id === request.id);
+    if (received && request?.draft) {
+      const restored = request.draft;
+      request.draft = undefined;
+      setDrafts((value) => value[chat] === restored ? { ...value, [chat]: blank } : value);
+      setNotices((value) => value[chat] === "error" ? { ...value, [chat]: undefined } : value);
+      setChats((value) => value.some((entry) => entry.id === chat) ? value : [{ id: chat, title: received.message.slice(0, 90) }, ...value].slice(0, 30));
+    }
+    setThreads((value) => {
+      const optimistic = looking && value[chat]?.find((turn) => turn.id === requestId && turn.state === "pending");
+      return { ...value, [chat]: optimistic ? [...history, optimistic] : history };
+    });
+    for (const turn of history) {
+      if (turn.reply?.budgetId && turn.reply.version && !reported.current.has(turn.id)) {
+        reported.current.add(turn.id);
+        useSyncStore.getState().reportSavedBudget({ userId, accountId, id: turn.reply.budgetId, version: turn.reply.version });
+      }
+    }
+  }, [userId, accountId]);
 
   useEffect(() => { if (!eligible && dialog.current?.open) dialog.current.close(); }, [eligible]);
   const lastTurn = turns.at(-1);
@@ -228,7 +301,7 @@ function Session({ scope }: { scope: BudgetScope }) {
     const request = navigation.current;
     if (!request) return;
     // Never replay historical results or interrupt a different screen/conversation.
-    if (!open || selected !== request.chat || pathname !== request.from) { navigation.current = null; return; }
+    if (!open || !dialog.current?.open || selected !== request.chat || pathname !== request.from) { navigation.current = null; return; }
     if (lastTurn?.id !== request.id || lastTurn.state === "pending") return;
     navigation.current = null;
     if (lastTurn.state !== "completed") return;
@@ -242,6 +315,7 @@ function Session({ scope }: { scope: BudgetScope }) {
 
   function selectChat(chat: string) {
     if (chat !== selected) {
+      navigation.current = null;
       followLatest.current = true;
       setAwayFromLatest(false);
       setSelected(chat);
@@ -250,11 +324,11 @@ function Session({ scope }: { scope: BudgetScope }) {
   }
 
   function updateDraft(patch: Partial<Draft>) {
-    if (selected) setDrafts((value) => ({ ...value, [selected]: { ...(value[selected] ?? blank), ...patch } }));
+    setDrafts((value) => ({ ...value, [selected]: { ...(value[selected] ?? blank), ...patch } }));
   }
 
   function chooseFiles(incoming: File[]) {
-    if (!selected || !incoming.length) return;
+    if (!incoming.length) return;
     const files = [...draft.files, ...incoming];
     const issue = files.length > limits.count || files.some((file) => file.size > limits.file) || files.reduce((sum, file) => sum + file.size, 0) > limits.total
       ? "size" : files.some((file) => !/\.(pdf|xlsx|jpe?g|png)$/i.test(file.name)) ? "type" : null;
@@ -267,11 +341,11 @@ function Session({ scope }: { scope: BudgetScope }) {
     event.preventDefault();
     const chat = selected;
     const message = draft.message.trim();
-    if (!chat || !message || (working && !replaceTurnId) || requests.current.has(chat)) return;
+    if (controller.signal.aborted || !message || checking || (working && !replaceTurnId) || requests.current.get(chat)?.posting) return;
     const requestId = uid();
     followLatest.current = true;
     setAwayFromLatest(false);
-    requests.current.add(chat);
+    requests.current.set(chat, { id: requestId, posting: true });
     navigation.current = { id: requestId, chat, from: pathname };
     setNotices((value) => ({ ...value, [chat]: undefined }));
     const newTurn: Turn = { id: requestId, message, files: draft.files, state: "pending", reply: null, revising: Boolean(replaceTurnId) };
@@ -282,15 +356,23 @@ function Session({ scope }: { scope: BudgetScope }) {
     if (budgetId) body.set("budgetId", budgetId);
     if (replaceTurnId) body.set("replaceTurnId", replaceTurnId);
     for (const file of draft.files) body.append("files", file);
+    let lookForTurn = true;
+    let restoredDraft = false;
     try {
-      const response = await fetch(endpoint, { method: "POST", body, signal: AbortSignal.timeout(80_000),
+      const response = await fetch(endpoint, { method: "POST", body, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(80_000)]),
         headers: { "X-Budget-User": scope.userId, "X-Budget-Account": scope.accountId } });
+      if (controller.signal.aborted) return;
+      if (response.redirected || response.status === 401) { revokeAccess(); return; }
       if (!response.ok) {
+        lookForTurn = response.status >= 500;
         const { status } = await response.json() as { status?: string };
+        if (controller.signal.aborted) return;
+        if (accessLost(response, status)) { revokeAccess(); return; }
         if (status === "attachments_disabled") setAttachmentsEnabled(false);
         const issue = status === "attachments_disabled" || status === "attachments_new_chat" ? status : status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
           status === "limited" || status === "busy" ? "limit" : "error";
         setNotices((value) => ({ ...value, [chat]: issue }));
+        restoredDraft = true;
         setDrafts((value) => value[chat] === blank ? { ...value, [chat]: draft } : value);
       } else {
         setChats((value) => value.some((entry) => entry.id === chat) ? value : [{ id: chat, title: message.slice(0, 90) }, ...value].slice(0, 30));
@@ -300,20 +382,31 @@ function Session({ scope }: { scope: BudgetScope }) {
         });
       }
     } catch {
+      if (controller.signal.aborted) return;
       setNotices((value) => ({ ...value, [chat]: "error" }));
+      restoredDraft = true;
       setDrafts((value) => value[chat] === blank ? { ...value, [chat]: draft } : value);
     } finally {
-      requests.current.delete(chat);
-      setSending((value) => ({ ...value, [chat]: undefined }));
-      setRevision((value) => value + 1);
+      if (!controller.signal.aborted) {
+        requests.current.set(chat, { id: requestId, posting: false, draft: lookForTurn && restoredDraft ? draft : undefined });
+        // Reconcile even an ambiguous POST failure, in its originating chat.
+        setChecks((value) => ({ ...value, [chat]: { id: requestId, needed: true,
+          lookUntil: lookForTurn ? Date.now() + TURN_LOOKUP_WINDOW : undefined } }));
+        setSending((value) => ({ ...value, [chat]: undefined }));
+      }
     }
   }
 
-  if (!available) return null;
   const display = submitted && !turns.some((turn) => turn.id === submitted.id) ? [...turns, submitted] : turns;
-  const notice = selected ? notices[selected] : undefined;
+  const notice = notices[selected];
+  const offline = offlineChats.has(selected);
   return <>
+    {/* Keep one reader per chat; a POST invalidates any older read for that chat only. */}
+    {[...polledChats].filter((chat) => !sending[chat]).map((chat) =>
+      <ChatPoller key={chat} chat={chat} requestId={checks[chat]?.id} lookUntil={checks[chat]?.lookUntil} scope={scope} session={controller.signal}
+        onAccessLost={revokeAccess} onHistory={receiveHistory} />)}
     <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => {
+      navigation.current = null;
       setOpen(false);
       setShowConversations(false);
       if (document.activeElement === document.body) launcher.current?.focus({ preventScroll: true });
@@ -329,7 +422,7 @@ function Session({ scope }: { scope: BudgetScope }) {
       <header className={`${styles.header} shrink-0`}>
         <div className={styles.headerBar}>
           <h2 id={`${id}-title`} className={styles.title}>
-            {open && working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}
+            {open && (working || checking) ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}
             {t.assistant}
           </h2>
           <button type="button" className={styles.headerButton} aria-label={t.fresh} title={t.fresh}
@@ -362,7 +455,7 @@ function Session({ scope }: { scope: BudgetScope }) {
             }
           }}>
           {!display.length && (loadingHistory ? (
-            <p role="status" className={styles.muted}>{offlineChat === selected ? null : ui.loading}</p>
+            <p role="status" className={styles.muted}>{offline ? null : ui.loading}</p>
           ) : (
             <div className={styles.empty}>
               <span className={styles.emptyIcon}><ChatIcon name="sparkle" /></span>
@@ -406,7 +499,7 @@ function Session({ scope }: { scope: BudgetScope }) {
           })}
         </div>
         <div className="sr-only" role="status">
-          {open && working ? t.working : lastState === "failed" ? (lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed) : null}
+          {open && (working || checking) ? t.working : lastState === "failed" ? (lastTurn?.failure ? `${failures[lastTurn.failure]} ${failures.unchanged}` : t.failed) : null}
         </div>
         {awayFromLatest && <button type="button" className={styles.latest} aria-label={ui.latest} title={ui.latest}
           onClick={() => {
@@ -417,7 +510,7 @@ function Session({ scope }: { scope: BudgetScope }) {
       <div className={styles.footer}>
         <form onSubmit={(event) => void send(event)} className={styles.composer}>
           <div className={styles.composerDetails}>
-            {(notice || offlineChat === selected) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+            {(notice || offline) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
             {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} mb-2 text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
             {draft.files.length > 0 && <ul className="mb-2 flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
               <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
@@ -434,19 +527,19 @@ function Session({ scope }: { scope: BudgetScope }) {
               aria-invalid={notice === "outside_scope"} aria-describedby={notice === "outside_scope" ? `${id}-notice` : undefined}
               onChange={(event) => {
                 updateDraft({ message: event.target.value });
-                if (notice === "outside_scope" && selected) setNotices((value) => ({ ...value, [selected]: undefined }));
+                if (notice === "outside_scope") setNotices((value) => ({ ...value, [selected]: undefined }));
               }} onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault(); event.currentTarget.form?.requestSubmit();
               }} className={`${styles.input} min-w-0 flex-1 resize-none px-3 py-1`} />
-            <button type="submit" aria-label={t.send} title={t.send} disabled={(working && !replaceTurnId) || !draft.message.trim()}
+            <button type="submit" aria-label={t.send} title={t.send} disabled={checking || (working && !replaceTurnId) || !draft.message.trim()}
               className={`${styles.send} grid size-11 shrink-0 place-items-center rounded-full`}><span><ChatIcon name="send" /></span></button>
           </div>
         </form>
       </div>
     </dialog>
     {eligible && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open}
-      aria-describedby={working ? `${id}-launcher-status` : undefined}
+      aria-describedby={launcherWorking ? `${id}-launcher-status` : undefined}
       onClick={() => {
         const panel = dialog.current;
         if (!panel || panel.open) return;
@@ -456,8 +549,8 @@ function Session({ scope }: { scope: BudgetScope }) {
         setOpen(true);
       }}
       className={`${stitchFonts} ${styles.launcher} z-40 flex items-center gap-2 rounded-full px-6 text-sm font-medium shadow-lg`}>
-      {working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}{t.assistant}
+      {launcherWorking ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}{t.assistant}
     </button>}
-    {eligible && working && <span id={`${id}-launcher-status`} hidden>{t.working}</span>}
+    {eligible && launcherWorking && <span id={`${id}-launcher-status`} hidden>{t.working}</span>}
   </>;
 }

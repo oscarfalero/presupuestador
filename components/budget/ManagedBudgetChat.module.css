@@ -1,13 +1,14 @@
 /* The chat is mounted beside the route, so its Stitch tokens are scoped here. */
 .launcher,
 .panel {
+  composes: theme from "./BudgetTheme.module.css";
   --gutter: 12px;
   --right: max(var(--gutter), env(safe-area-inset-right));
   --bottom: max(var(--gutter), env(safe-area-inset-bottom));
-  --chrome: #14161d;
-  --on-chrome: #f4f5f7;
-  --chrome-muted: #9ca3b2;
-  --chrome-hover: #232734;
+  --chrome: var(--sidebar);
+  --on-chrome: var(--sidebar-ink);
+  --chrome-muted: var(--sidebar-muted);
+  --chrome-hover: var(--sidebar-active);
   --chrome-focus: #adc6ff;
   position: fixed;
   inset: auto var(--right) var(--bottom) auto;
@@ -31,17 +32,8 @@
 .panel[open] ~ .launcher { display: none; }
 
 .panel {
-  --primary: #004ac6;
-  --on-primary: #fff;
-  --surface: #f6f7f9;
-  --paper: #fff;
-  --field: #f0f2f5;
-  --ink: #14161d;
-  --muted: #4a4f5d;
-  --line: #d2d6e0;
-  --error: #a12020;
-  --error-bg: #fff1ef;
-  --focus: var(--primary);
+  --paper: var(--panel);
+  --field: var(--panel-low);
   width: min(360px, calc(100% - var(--right) - max(var(--gutter), env(safe-area-inset-left))));
   height: 27rem;
   max-width: none;
@@ -50,7 +42,7 @@
   margin: 0;
   overflow: clip;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--ink);
   font-size: .875rem;
@@ -84,19 +76,6 @@
       transform: translateY(8px) scale(.98);
     }
   }
-}
-
-:global(.dark) .panel {
-  --primary: #adc6ff;
-  --on-primary: #002d75;
-  --surface: #101218;
-  --paper: #181b23;
-  --field: #20242e;
-  --ink: #edf0f7;
-  --muted: #b6bece;
-  --line: #3a4150;
-  --error: #ffb4ab;
-  --error-bg: #332326;
 }
 
 .launcher:focus-visible,

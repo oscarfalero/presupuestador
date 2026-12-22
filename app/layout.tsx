@@ -6,6 +6,7 @@ import { LocaleHydrator } from "@/components/LocaleHydrator";
 import { CloudSync } from "@/components/budget/CloudSync";
 import { ManagedBudgetChat } from "@/components/budget/ManagedBudgetChat";
 import { managedChatEnabled } from "@/lib/managed-chat";
+import { stitchFonts } from "./stitch-fonts";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="es"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${stitchFonts} h-full antialiased`}
     >
       {/* Extensions can add attributes directly to body before React hydrates. */}
       <body className="min-h-full flex flex-col" suppressHydrationWarning>

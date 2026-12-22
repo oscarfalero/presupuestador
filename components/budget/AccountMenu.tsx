@@ -12,6 +12,7 @@ import type { SyncStatus } from "@/lib/sync-status";
 import { useAppliedTheme } from "@/components/ThemeToggle";
 import styles from "./BudgetWorkspace.module.css";
 import editorStyles from "./BudgetEditor.module.css";
+import menu from "./AccountMenu.module.css";
 
 function UserIcon() {
   return (
@@ -65,8 +66,7 @@ function LogoutIcon() {
   );
 }
 
-export function AccountMenu({ workspace = false, placement = "workspace", sidebarStatus }: {
-  workspace?: boolean;
+export function AccountMenu({ placement = "workspace", sidebarStatus }: {
   placement?: "workspace" | "header";
   sidebarStatus?: { status: SyncStatus; label: string };
 }) {
@@ -104,9 +104,9 @@ export function AccountMenu({ workspace = false, placement = "workspace", sideba
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && (!workspace || rootRef.current?.contains(document.activeElement))) {
+      if (e.key === "Escape" && rootRef.current?.contains(document.activeElement)) {
         setOpen(false);
-        if (workspace) triggerRef.current?.focus();
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", onPointer);
@@ -115,27 +115,23 @@ export function AccountMenu({ workspace = false, placement = "workspace", sideba
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, workspace]);
+  }, [open]);
 
   const initial = name.charAt(0).toUpperCase();
   const menuLabel = t["account.menu"];
-  const itemCls =
-    "flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 max-md:min-h-11";
-
   return (
-    <div ref={rootRef} className="relative" onBlur={workspace ? (event) => {
+    <div ref={rootRef} className="relative" onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-    } : undefined}>
+    }}>
       <button
         ref={triggerRef}
         type="button"
         onClick={toggleOpen}
         aria-expanded={open}
-        aria-haspopup={workspace ? undefined : "menu"}
-        aria-controls={workspace && open ? panelId : undefined}
+        aria-controls={open ? panelId : undefined}
         aria-label={sidebarStatus && name ? `${name} · ${menuLabel}` : menuLabel}
         title={sidebarStatus ? undefined : menuLabel}
-        className={workspace ? (placement === "header" ? editorStyles.accountTrigger : styles.accountTrigger) : "flex size-9 cursor-pointer items-center justify-center rounded-full border border-zinc-300 bg-zinc-100 text-sm font-semibold text-zinc-700 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 max-md:size-11"}
+        className={placement === "header" ? editorStyles.accountTrigger : styles.accountTrigger}
       >
         {sidebarStatus ? (
           <>
@@ -152,68 +148,51 @@ export function AccountMenu({ workspace = false, placement = "workspace", sideba
       {open ? (
         <div
           id={panelId}
-          role={workspace ? undefined : "menu"}
-          className={`absolute z-50 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 ${workspace ? (placement === "header" ? editorStyles.accountPanel : styles.accountPanel) : "right-0 mt-2 max-md:right-auto max-md:left-0 max-md:max-w-[calc(100vw-2rem)]"}`}
+          className={`${menu.panel} ${placement === "header" ? editorStyles.accountPanel : styles.accountPanel}`}
         >
-          {accountEmail ? (
-            <>
-              <div
-                className="truncate px-4 py-2 text-xs text-zinc-500 dark:text-zinc-400"
-                title={accountEmail}
-              >
-                {accountEmail}
-              </div>
-              <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
-            </>
-          ) : null}
-          <Link role={workspace ? undefined : "menuitem"} href="/account" onClick={() => setOpen(false)} className={itemCls}>
+          {accountEmail ? <p className={menu.email} title={accountEmail}>{accountEmail}</p> : null}
+          <Link href="/account" onClick={() => setOpen(false)} className={menu.item}>
             <UserIcon />
             {t["account.title"]}
           </Link>
-          <Link role={workspace ? undefined : "menuitem"} href="/account/preferences" onClick={() => setOpen(false)} className={itemCls}>
+          <Link href="/account/preferences" onClick={() => setOpen(false)} className={menu.item}>
             <SlidersIcon />
             {t["account.preferences"]}
           </Link>
-          <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
           <button
-            role={workspace ? undefined : "menuitem"}
             type="button"
             onClick={() => {
               toggle();
               setOpen(false);
-              if (workspace) triggerRef.current?.focus();
+              triggerRef.current?.focus();
             }}
-            className={itemCls}
+            className={`${menu.item} ${menu.divided}`}
           >
             {dark ? <SunIcon /> : <MoonIcon />}
             {dark ? t["theme.light"] : t["theme.dark"]}
           </button>
           {isCloudEnabled() ? (
-            <>
-              <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
-              <button
-                role={workspace ? undefined : "menuitem"}
-                type="button"
-                disabled={signingOut}
-                onClick={async () => {
-                  const client = getBrowserClient();
-                  if (!client) return;
-                  setSigningOut(true);
-                  await client.auth.signOut();
-                  // Drop the account's cache: the next login re-pulls
-                  // from the cloud, never pushing stale residue.
-                  useBudgetStore.setState({ budgets: {}, order: [], activeId: null });
-                  useCompanyStore.setState({ profile: emptyCompany() });
-                  clearLocalCache();
-                  setOpen(false);
-                  router.replace("/login");
-                }}
-                className={itemCls}
-              >
-                <LogoutIcon />
-                {signingOut ? t["auth.signingOut"] : t["auth.logout"]}
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={async () => {
+                const client = getBrowserClient();
+                if (!client) return;
+                setSigningOut(true);
+                await client.auth.signOut();
+                // Drop the account's cache: the next login re-pulls
+                // from the cloud, never pushing stale residue.
+                useBudgetStore.setState({ budgets: {}, order: [], activeId: null });
+                useCompanyStore.setState({ profile: emptyCompany() });
+                clearLocalCache();
+                setOpen(false);
+                router.replace("/login");
+              }}
+              className={`${menu.item} ${menu.divided}`}
+            >
+              <LogoutIcon />
+              {signingOut ? t["auth.signingOut"] : t["auth.logout"]}
+            </button>
           ) : null}
         </div>
       ) : null}

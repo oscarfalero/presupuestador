@@ -11,6 +11,11 @@ import { ConfirmButton } from "./ConfirmButton";
 import { BudgetWorkspace, WorkspaceIcon } from "./BudgetWorkspace";
 import styles from "./BudgetWorkspace.module.css";
 
+const pricingCopy = {
+  es: { complete: "Importes definitivos", warning: "Importes provisionales", review: "Importes por revisar", filter: "Filtrar por estado del importe" },
+  en: { complete: "Pricing complete", warning: "Provisional pricing", review: "Pricing to review", filter: "Filter by pricing status" },
+};
+
 function Warning({ children }: { children: string }) {
   return <span className={styles.warning}><WorkspaceIcon name="warning" size={14} />{children}</span>;
 }
@@ -24,6 +29,7 @@ export function BudgetsPage() {
   const removeBudget = useBudgetStore((state) => state.removeBudget);
   const t = useStrings();
   const locale = useLocale();
+  const pricing = pricingCopy[locale];
   const router = useRouter();
   const search = useRef<HTMLInputElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
@@ -53,8 +59,8 @@ export function BudgetsPage() {
             <dd>{money(summary.accumulated)} {summary.review > 0 && <span className={styles.metricNote}>{t["budgetList.includesProvisional"]}</span>}</dd>
           </div>
           <div>
-            <dt>{t["budgetList.review"]}</dt>
-            <dd>{summary.review} {summary.review > 0 && <Warning>{t["budgetList.warning"]}</Warning>}</dd>
+            <dt>{pricing.review}</dt>
+            <dd>{summary.review} {summary.review > 0 && <Warning>{t["budgetList.provisional"]}</Warning>}</dd>
           </div>
         </dl>
       </section>
@@ -66,10 +72,10 @@ export function BudgetsPage() {
             <WorkspaceIcon name="search" />
             <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t["budgetList.placeholder"]} />
           </label>
-          <div className={styles.filters} role="group" aria-label={t["budgetList.filter"]}>
+          <div className={styles.filters} role="group" aria-label={pricing.filter}>
             {(["all", "complete", "warning"] as const).map((key) => (
               <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-                {t[`budgetList.${key}`]} ({counts[key]})
+                {key === "all" ? t["budgetList.all"] : pricing[key]} ({counts[key]})
               </button>
             ))}
           </div>

@@ -193,7 +193,7 @@ export function ChapterBlock({ chapter, items, allItems, fresh, onRename, onAddI
                     onRemoveItem={handleRemoveItem}
                     onUpdate={onUpdateItem}
                   />
-                  <tr role="row" id={`item-breakdown-${item.id}`} hidden={!open}>
+                  <tr role="row" id={`item-breakdown-${item.id}`} data-item-breakdown-for={open ? item.id : undefined} hidden={!open}>
                     <td role="cell" colSpan={7} className={styles.breakdownCell}>
                       {open ? (
                         <ItemBreakdownPanel

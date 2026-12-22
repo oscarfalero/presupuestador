@@ -44,7 +44,18 @@ const detectLedgerCollision: CollisionDetection = (args) => {
       data.current?.type === "item" || String(id).startsWith("chapter-drop-"),
   );
   const scoped = { ...args, droppableContainers: targets };
-  return args.pointerCoordinates ? pointerWithin(scoped) : closestCenter(scoped);
+  if (!args.pointerCoordinates) return closestCenter(scoped);
+
+  const collisions = pointerWithin(scoped);
+  if (type !== "item" || collisions.length > 0) return collisions;
+
+  // The expanded row belongs to the same item, but must not change its sortable rect.
+  const { x, y } = args.pointerCoordinates;
+  const breakdown = document.elementFromPoint(x, y)
+    ?.closest<HTMLTableRowElement>("[data-item-breakdown-for]");
+  const itemId = breakdown?.dataset.itemBreakdownFor;
+  const target = targets.find(({ id }) => id === itemId);
+  return target ? [{ id: target.id }] : collisions;
 };
 
 /** Document canvas and sortable chapters. */
@@ -259,7 +270,7 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
                 </SortableContext>
               </div>
             )}
-            <DragOverlay dropAnimation={null} zIndex={35}>
+            <DragOverlay dropAnimation={null} zIndex={35} style={{ pointerEvents: "none" }}>
               {activeDrag ? <div className={styles.dragOverlay}>{activeDrag.label}</div> : null}
             </DragOverlay>
           </DndContext>
