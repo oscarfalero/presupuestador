@@ -31,7 +31,7 @@ El filtro de listado clasifica **importes**, no la preparación del documento: s
 | Supabase local aislado | 17 comprobaciones SQL. Inicio de sesión válido e inválido, guardado versionado, actualización entre dos sesiones, campo activo respetado, conflicto recuperado tras recarga, copia sin sobrescribir, recuperación de un guardado interrumpido, persistencia de Preferencias entre sesiones y cierre de sesión. |
 | PDF y Excel descargados | Texto público presente. Descripción de material, proveedor, URL y notas internas ausentes del PDF y de las hojas y relaciones del Excel. |
 | Agente con respuestas simuladas | Contexto, borradores, permisos de adjuntos, estados, turnos concurrentes, seguimiento en segundo plano, aviso de guardado y navegación acotada al chat y ruta de origen. Un envío rechazado conserva el borrador y un turno aceptado tras perderse la respuesta se reconcilia sin reenviarlo. |
-| Agente con proveedor real | No probado en esta validación. Antes de dar por cerrado el último criterio de #104, comprobar un turno que guarde un cambio real en un entorno aislado. No usar credenciales ni datos de producción para suplir esta prueba. |
+| Agente con proveedor real | OpenAI Agents API y Supabase local, con un presupuesto ficticio. El turno cambió la cantidad de «Pintar paredes» de 1 a 18 m² y guardó la versión 7. El editor conservó el borrador activo del nombre y mostró la nueva cantidad al salir de la edición sin guardar el borrador. Tras recargar, seguían visibles la cantidad y la confirmación del chat. |
 
 ### Capturas con datos ficticios
 
