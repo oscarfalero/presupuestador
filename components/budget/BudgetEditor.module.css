@@ -103,15 +103,15 @@
 .twoColumns { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); align-items: stretch; gap: 24px; }
 .card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--panel); }
 .cardHeader { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 41px; padding: 8px 24px; border-bottom: 1px solid var(--line); }
-.cardHeader h2, .chapterHeading h2, .cardHeader > span:not(.provisional), .metaFields label > span, .presentation h3 {
+.cardHeader h2, .chapterHeading h2, .metaFields label > span, .documentSubsection h3 {
   color: var(--muted); font: 550 12px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .06em;
 }
 .feedback h1 { font: 700 18px/1.25 var(--display); letter-spacing: -.02em; }
-.metaBody, .summaryBody, .commercialBody { padding: 24px; }
+.documentBody, .summaryBody { padding: 24px; }
 .metaFields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .metaFields label { display: grid; gap: 5px; min-width: 0; }
 .addressField { grid-column: 1 / -1; }
-.metaFields input, .summaryRows select, .documentField, .commercialField {
+.metaFields input, .summaryRows select, .documentField {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -120,12 +120,12 @@
 }
 .metaFields input { width: 100%; min-height: 36px; padding: 6px 10px; }
 .metaFields input::placeholder { color: var(--muted); }
-.presentation { margin-block-start: 24px; padding-block-start: 12px; border-top: 1px solid var(--line); }
-.presentation h3 { margin-block-end: 5px; }
-.presentation .documentField, .commercialBody .commercialField { display: block; padding: 9px 10px; min-height: 74px; overflow-wrap: anywhere; }
-.presentation textarea.documentField, .commercialBody textarea.commercialField { resize: vertical; }
-.presentation .documentField:hover, .commercialBody .commercialField:hover { background: var(--panel-raised); }
-.documentField span, .commercialField span { color: var(--muted); }
+.documentSubsection { margin-block-start: 24px; padding-block-start: 12px; border-top: 1px solid var(--line); }
+.documentSubsection h3 { margin-block-end: 5px; }
+.documentField { display: block; padding: 9px 10px; min-height: 74px; overflow-wrap: anywhere; }
+textarea.documentField { resize: vertical; }
+.documentField:hover { background: var(--panel-raised); }
+.documentField span { color: var(--muted); }
 .summaryBody { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 24px; }
 .summaryRows { display: grid; gap: 11px; }
 .summaryRows > div, .total > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -144,8 +144,6 @@
 .chaptersHeader { justify-content: space-between; flex-wrap: wrap; margin-block-end: 12px; }
 .chapterHeading > span { border-radius: 99px; background: var(--panel-raised); color: var(--muted); padding: 4px 8px; font: 500 11px/1.2 var(--mono); }
 .chapterList { display: grid; gap: 20px; }
-.commercial { align-items: stretch; }
-.commercialBody .commercialField { min-height: 88px; }
 .empty, .dragOverlay { border: 1px dashed var(--line); border-radius: var(--radius-panel); background: var(--panel); }
 .empty { text-align: center; padding: 32px 20px; }
 .empty h3 { font: 700 18px/1.3 var(--display); }
@@ -168,7 +166,7 @@
   .headerActions { margin-inline-start: auto; }
   .canvas { padding-block-start: 18px; gap: 22px; }
   .twoColumns { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .cardHeader, .metaBody, .summaryBody, .commercialBody { padding-inline: 14px; }
+  .cardHeader, .documentBody, .summaryBody { padding-inline: 14px; }
   .primary, .secondary, .accountTrigger, .exportOptions button, .metaFields input { min-height: 44px; }
   .accountTrigger { width: 44px; }
   .warning { min-height: 28px; }

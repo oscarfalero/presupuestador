@@ -15,9 +15,8 @@ export function MetaFields({ budget }: { budget: Budget }) {
     <section className={styles.card} aria-labelledby="budget-details-heading">
       <header className={styles.cardHeader}>
         <h2 id="budget-details-heading">{t["editor.details"]}</h2>
-        <span>{t["editor.document"]}</span>
       </header>
-      <div className={styles.metaBody}>
+      <div className={styles.documentBody}>
         <div className={styles.metaFields}>
           <label>
             <span>{t["meta.number"]}</span>

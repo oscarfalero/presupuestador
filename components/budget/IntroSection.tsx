@@ -11,7 +11,7 @@ export function IntroSection({ intro }: { intro: string }) {
   const t = useStrings();
 
   return (
-    <div className={styles.presentation}>
+    <div className={styles.documentSubsection}>
       <h3>{t["editor.presentation"]}</h3>
       <InlineText
         value={intro}
