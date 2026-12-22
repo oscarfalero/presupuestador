@@ -1,0 +1,55 @@
+/* Shared Stitch palette and type roles for budget surfaces. */
+.theme {
+  --primary: #004ac6;
+  --on-primary: #fff;
+  --surface: #f6f7f9;
+  --panel: #fff;
+  --panel-low: #f0f2f5;
+  --panel-raised: #e8ebf0;
+  --ink: #14161d;
+  --muted: #4a4f5d;
+  --line: #d2d6e0;
+  --control-line: #808898;
+  --sidebar: #14161d;
+  --sidebar-ink: #f4f5f7;
+  --sidebar-muted: #9ca3b2;
+  --sidebar-active: #232734;
+  --success: #15803d;
+  --success-bg: #dcfce7;
+  --success-ink: #14532d;
+  --warning: #b45309;
+  --warning-bg: #fef3c7;
+  --warning-ink: #78350f;
+  --error: #ba1a1a;
+  --error-bg: #ffdad6;
+  --error-ink: #93000a;
+  --focus: #004ac6;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --body: var(--stitch-body), sans-serif;
+  --display: var(--stitch-display), sans-serif;
+  --mono: var(--stitch-mono), monospace;
+}
+
+:global(.dark) .theme {
+  --primary: #adc6ff;
+  --on-primary: #002d75;
+  --surface: #101218;
+  --panel: #181b23;
+  --panel-low: #20242e;
+  --panel-raised: #2a303d;
+  --ink: #edf0f7;
+  --muted: #b6bece;
+  --line: #3a4150;
+  --control-line: #737e93;
+  --success: #86efac;
+  --success-bg: #163626;
+  --success-ink: #b9f6cc;
+  --warning: #fbc86a;
+  --warning-bg: #3b2b13;
+  --warning-ink: #ffdc98;
+  --error: #ffb4ab;
+  --error-bg: #4d2424;
+  --error-ink: #ffcbc5;
+  --focus: #adc6ff;
+}

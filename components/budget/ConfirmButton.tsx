@@ -9,6 +9,7 @@ interface ConfirmButtonProps {
   /** External URL to open natively in a new tab when confirmed. */
   href?: string;
   ariaLabel: string;
+  confirmAriaLabel?: string;
   title?: string;
   className?: string;
   confirmClassName?: string;
@@ -66,12 +67,20 @@ export function ConfirmButton({
   onConfirm,
   href,
   ariaLabel,
+  confirmAriaLabel = `Confirm: ${ariaLabel}`,
   title,
   className,
   confirmClassName,
 }: ConfirmButtonProps) {
   const [armed, setArmed] = useState(false);
   const armedRef = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
+  const focusTrigger = useCallback((el: HTMLButtonElement | null) => {
+    if (el && restoreFocus.current) {
+      restoreFocus.current = false;
+      el.focus({ preventScroll: true });
+    }
+  }, []);
   // Move focus onto the freshly mounted confirm control (replaces the
   // static autoFocus attribute; keyboard users confirm from where they are).
   const focusOnMount = useCallback((el: HTMLElement | null) => {
@@ -87,7 +96,10 @@ export function ConfirmButton({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setArmed(false);
+      if (e.key === "Escape") {
+        restoreFocus.current = true;
+        setArmed(false);
+      }
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -100,6 +112,7 @@ export function ConfirmButton({
   if (!armed) {
     return (
       <button
+        ref={focusTrigger}
         type="button"
         onClick={() => setArmed(true)}
         aria-label={ariaLabel}
@@ -129,7 +142,7 @@ export function ConfirmButton({
           onConfirm?.();
         }}
         onBlur={handleBlur}
-        aria-label={`Confirm: ${ariaLabel}`}
+        aria-label={confirmAriaLabel}
         className={`cursor-pointer ${confirmClassName ?? ""}`}
       >
         {confirmLabel}
@@ -146,7 +159,7 @@ export function ConfirmButton({
         onConfirm?.();
       }}
       onBlur={handleBlur}
-      aria-label={`Confirm: ${ariaLabel}`}
+      aria-label={confirmAriaLabel}
       className={`cursor-pointer ${confirmClassName ?? ""}`}
     >
       {confirmLabel}

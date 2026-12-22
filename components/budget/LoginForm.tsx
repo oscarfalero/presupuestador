@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { getBrowserClient } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
+import styles from "./BudgetEntry.module.css";
 
 function toMessage(code: string, t: ReturnType<typeof useStrings>): string {
   if (code.includes("Email not confirmed")) return t["auth.errorUnconfirmed"];
@@ -26,7 +27,11 @@ export function LoginForm() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     const client = getBrowserClient();
-    if (!client) return;
+    if (busy) return;
+    if (!client) {
+      setError(t["auth.localOnly"]);
+      return;
+    }
     setBusy(true);
     setError(null);
     const { error: signInError } = await client.auth.signInWithPassword({
@@ -42,46 +47,43 @@ export function LoginForm() {
     router.refresh();
   }
 
-  const inputCls =
-    "w-full rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400";
-
   return (
-    <form onSubmit={onSubmit} className="w-full max-w-sm space-y-4">
-      <h1 className="text-xl font-semibold">{t["auth.title"]}</h1>
-      <p className="text-sm text-zinc-500 dark:text-zinc-400">{t["auth.closedBeta"]}</p>
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">{t["auth.email"]}</span>
+    <form onSubmit={onSubmit} className={styles.card} aria-labelledby="sign-in-heading">
+      <header className={styles.heading}>
+        <h1 id="sign-in-heading">{t["auth.title"]}</h1>
+        <p>{t["auth.closedBeta"]}</p>
+      </header>
+      <label className={styles.field}>
+        <span>{t["auth.email"]}</span>
         <input
           type="email"
           required
           autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className={inputCls}
         />
       </label>
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">{t["auth.password"]}</span>
+      <label className={styles.field}>
+        <span>{t["auth.password"]}</span>
         <input
           type="password"
           required
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className={inputCls}
         />
       </label>
       {error ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={styles.error}>
           {error}
         </p>
       ) : null}
       <button
         type="submit"
         disabled={busy}
-        className="w-full cursor-pointer rounded-full bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+        className={styles.primary}
       >
-        {t["auth.submit"]}
+        {busy ? t["auth.signingIn"] : t["auth.submit"]}
       </button>
     </form>
   );

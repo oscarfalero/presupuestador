@@ -1,0 +1,82 @@
+.page {
+  composes: theme from "./BudgetTheme.module.css";
+  min-height: 100dvh;
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--body);
+}
+
+.page :is(a, button, input, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.topbar { background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbarInner, .canvas { max-width: 1152px; margin-inline: auto; padding-inline: 24px; }
+.topbarInner { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 16px; }
+.back { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
+.back:hover { color: var(--primary); text-decoration: underline; text-underline-offset: .2em; }
+.themeToggle { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink); cursor: pointer; }
+.themeToggle:hover { background: var(--panel-low); color: var(--primary); }
+
+.canvas { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; gap: 32px; padding-block: 36px 84px; }
+.navigation { position: sticky; top: 24px; display: grid; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--panel); }
+.navigation a { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: var(--radius-control); color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+.navigation a:hover { background: var(--panel-low); color: var(--ink); }
+.navigation a[aria-current="page"] { background: color-mix(in srgb, var(--primary) 10%, var(--panel)); color: var(--primary); }
+.navigation svg, .back svg { flex: none; }
+.content { display: grid; gap: 20px; min-width: 0; }
+.intro { border-bottom: 1px solid var(--line); padding-block-end: 20px; margin-block-end: 4px; }
+.intro h1 { font: 400 36px/1.15 var(--display); letter-spacing: -.025em; }
+.intro p { margin-block-start: 8px; color: var(--muted); }
+
+.panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--panel); }
+.panel h2 { font: 600 18px/1.3 var(--display); letter-spacing: -.02em; }
+.panelHeader, .inlinePanel, .fields, .panelFoot, .logoSection { padding: 16px 24px; }
+.panelHeader { border-bottom: 1px solid var(--line); background: var(--panel-low); border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0; }
+.panelHeader p, .inlinePanel p { margin-block-start: 4px; }
+.panelHeader p, .inlinePanel p, .panelFoot, .logoDetails p, .hint { color: var(--muted); }
+.hint { font-size: 13px; }
+.panelFoot { border-top: 1px solid var(--line); font-size: 13px; }
+.inlinePanel { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
+
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; padding-block: 20px; align-items: start; }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field label, .fieldLabel { font-weight: 600; }
+.wide { grid-column: 1 / -1; }
+.field :is(input, textarea) { width: 100%; min-width: 0; min-height: 44px; padding: 9px 12px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); }
+.field textarea { resize: vertical; }
+.field :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+.field :is(input, textarea):hover { border-color: var(--muted); }
+.field :is(input, textarea):focus-visible { border-color: var(--focus); outline-offset: 1px; }
+.passwordFields { grid-template-columns: minmax(0, 360px) auto; align-items: end; justify-content: start; }
+.error { color: var(--error-ink); }
+.success { color: var(--success-ink); }
+
+.logoSection { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
+.logoPreview { display: grid; place-items: center; width: 56px; height: 56px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--muted); background: var(--surface); }
+.logoPreview:has(img) { background: white; }
+.logoPreview img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.logoDetails p { font-size: 13px; }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; justify-self: start; min-height: 44px; padding: 8px 16px; border: 1px solid transparent; border-radius: 999px; font-weight: 600; cursor: pointer; }
+.primary { background: var(--primary); color: var(--on-primary); }
+.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--ink)); }
+.primary:disabled { opacity: .6; cursor: default; }
+.secondary { border-color: var(--line); background: var(--panel); color: var(--ink); }
+.secondary:hover { border-color: var(--muted); background: var(--panel-low); }
+.locale { display: flex; gap: 4px; flex: none; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.locale button { min-width: 44px; min-height: 44px; padding-inline: 10px; border-radius: 999px; color: var(--muted); font-weight: 600; cursor: pointer; }
+.locale button:hover { color: var(--ink); background: var(--panel-raised); }
+.locale button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.loading { padding-block: 36px; }
+
+@media (max-width: 760px) {
+  .canvas { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block-start: 20px; }
+  .navigation { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .intro h1 { font-size: 30px; }
+}
+
+@media (max-width: 520px) {
+  .topbarInner, .canvas { padding-inline: 14px; }
+  .fields, .panelHeader, .inlinePanel, .panelFoot, .logoSection { padding-inline: 16px; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .field :is(input, textarea) { font-size: 16px; }
+  .logoSection { grid-template-columns: auto minmax(0, 1fr); }
+  .logoSection button { grid-column: 2; }
+}

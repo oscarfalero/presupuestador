@@ -4,12 +4,11 @@ import { useCallback, useRef, useState } from "react";
 import { UNITS, type UnitOfMeasure } from "@/lib/budget-types";
 import { fmt } from "@/lib/i18n";
 import { useStrings } from "@/lib/locale";
-import { moveEditFocus, useEnterEditSignal } from "@/lib/edit-focus";
+import { useEnterEditSignal } from "@/lib/edit-focus";
+import styles from "./InlineFields.module.css";
 
-const displayCls =
-  "w-full cursor-text rounded px-1 py-0.5 text-left hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-400 dark:hover:bg-zinc-800 max-md:min-h-11 max-md:px-2 max-md:py-2";
-const inputCls =
-  "w-full rounded border border-zinc-400 bg-white px-1 py-0.5 outline-none focus:border-zinc-900 dark:border-zinc-600 dark:bg-zinc-900 dark:focus:border-zinc-300 max-md:min-h-11 max-md:px-2 max-md:py-2";
+const displayCls = styles.display;
+const inputCls = styles.input;
 
 interface NavProps {
   /** Unique id locating this field in the Tab order. */
@@ -51,7 +50,7 @@ interface InlineTextProps extends NavProps {
 
 /**
  * Click-to-edit text field. Enter/blur commits, Esc cancels,
- * Tab commits and opens the next field editing.
+ * Tab follows the native focus order and commits on blur.
  */
 export function InlineText({
   value,
@@ -101,16 +100,6 @@ export function InlineText({
     refocusIfKeyboard();
   };
 
-  const handleTab = (e: React.KeyboardEvent) => {
-    if (e.key !== "Tab" || !navId) return;
-    e.preventDefault();
-    const draftValue = (e.target as HTMLInputElement).value;
-    // Order matters: resolve the target while this input is still mounted.
-    const moved = moveEditFocus(navId, e.shiftKey ? -1 : 1);
-    commit(draftValue);
-    if (!moved) refocus();
-  };
-
   if (!editing) {
     return (
       <button
@@ -126,7 +115,7 @@ export function InlineText({
         {safeValue ? (
           safeValue
         ) : (
-          <span className="text-zinc-400 italic dark:text-zinc-500">{placeholder ?? t["field.clickToEditPlaceholder"]}</span>
+          <span className={styles.placeholder}>{placeholder ?? t["field.clickToEditPlaceholder"]}</span>
         )}
       </button>
     );
@@ -146,7 +135,7 @@ export function InlineText({
           if (e.key === "Escape") {
             cancelRef.current = true;
             setEditing(false);
-          } else if (e.key === "Tab") handleTab(e);
+          }
         }}
         aria-label={ariaLabel}
         placeholder={placeholder}
@@ -168,7 +157,7 @@ export function InlineText({
         else if (e.key === "Escape") {
           cancelRef.current = true;
           setEditing(false);
-        } else if (e.key === "Tab") handleTab(e);
+        }
       }}
       aria-label={ariaLabel}
       placeholder={placeholder}
@@ -258,17 +247,14 @@ export function InlineNumber({
   };
 
   const handleTab = (e: React.KeyboardEvent) => {
-    if (e.key !== "Tab" || !navId) return;
-    e.preventDefault();
+    if (e.key !== "Tab") return;
     const draftValue = (e.target as HTMLInputElement).value;
-    // Validate first: an invalid value keeps the editor open.
+    // Only intercept invalid numbers; valid values commit on native blur.
     const parsed = Number(draftValue.replace(",", "."));
     if (draftValue.trim() === "" || !Number.isFinite(parsed) || parsed < min) {
+      e.preventDefault();
       commit(draftValue);
-      return;
     }
-    moveEditFocus(navId, e.shiftKey ? -1 : 1);
-    commit(draftValue);
   };
 
   if (!editing) {
@@ -313,10 +299,10 @@ export function InlineNumber({
         aria-invalid={error !== null}
         step={step}
         title={title}
-        className={`${inputCls} text-right tabular-nums ${error ? "border-red-500" : ""} ${className ?? ""}`}
+        className={`${inputCls} text-right tabular-nums ${className ?? ""}`}
       />
       {error ? (
-        <span role="alert" className="mt-0.5 block text-right text-xs text-red-600 dark:text-red-400">
+        <span role="alert" className={styles.error}>
           {error} {t["field.escToCancel"]}
         </span>
       ) : null}
@@ -341,14 +327,9 @@ export function InlineUnit({ value, onCommit, ariaLabel, navId }: InlineUnitProp
         const next = e.target.value as UnitOfMeasure;
         if (next !== value) onCommit(next);
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Tab" && navId && moveEditFocus(navId, e.shiftKey ? -1 : 1)) {
-          e.preventDefault();
-        }
-      }}
       aria-label={ariaLabel}
       title={t["field.unit"]}
-      className="cursor-pointer appearance-none rounded border border-transparent bg-transparent px-1 py-0.5 text-center hover:bg-zinc-100 focus:border-zinc-400 focus:bg-white focus:outline-2 focus:outline-zinc-400 dark:hover:bg-zinc-800 dark:focus:border-zinc-600 dark:focus:bg-zinc-900 dark:[&>option]:bg-zinc-900 max-md:min-h-11 max-md:w-full max-md:px-2 max-md:text-left"
+      className={styles.unit}
     >
       {UNITS.map((u) => (
         <option key={u} value={u}>

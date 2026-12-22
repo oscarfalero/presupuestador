@@ -1,8 +1,9 @@
 import { BudgetsLoader } from "@/components/budget/BudgetsLoader";
+import { stitchFonts } from "./stitch-fonts";
 
 export default function Home() {
   return (
-    <main className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <main className={`${stitchFonts} min-h-screen`}>
       <BudgetsLoader />
     </main>
   );

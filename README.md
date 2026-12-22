@@ -1,6 +1,6 @@
 # Presupuestador
 
-Local-first budget builder for renovation / construction work, with AI assistance on the roadmap.
+Local-first budget builder for renovation and construction work, with optional cloud sync and a managed assistant pilot.
 
 ## Vision
 
@@ -13,7 +13,7 @@ A simple localhost web app to create beautiful, well-structured budgets:
 - Per-item **internal price breakdown** (materials + source links, labor hours × rate, other costs, notes). **Editor-only: never shown to the client or included in client exports.**
 - Client **Excel and PDF export** (chapters, numbering, subtotals, VAT, total — no breakdown).
 
-Phase 2 (after MVP validation): collapsible right-side AI chat that edits the budget, searches prices online, and follows configurable instructions (preferred suppliers, labor criteria, etc.).
+The [managed assistant pilot](docs/assistant-pilot.md) adds an optional floating chat for direct budget edits. Access, attachments and public-price research have separate gates.
 
 ## Tech stack
 
@@ -21,7 +21,7 @@ Phase 2 (after MVP validation): collapsible right-side AI chat that edits the bu
 - Zustand (persisted to localStorage for the MVP) — see `lib/store.ts`
 - dnd-kit (drag & drop), ExcelJS (Excel export), @react-pdf/renderer (PDF export)
 - Domain core: `lib/budget-types.ts` (model), `lib/calc.ts` (amounts, totals, renumbering)
-- SQLite + Drizzle and `/api/chat` (Vercel AI SDK) reserved for later phases — not wired yet
+- Optional Supabase Auth, budget sync and private Realtime notifications
 
 ## Getting started
 
@@ -37,30 +37,9 @@ pnpm build
 pnpm lint
 ```
 
-Without Supabase credentials the app runs local-only (exactly as
-before). To enable the closed-beta cloud backend:
+Without Supabase credentials the app runs local-only. For authenticated development and versioned writes, follow the [local Supabase setup](docs/supabase-operations.md#run-the-cloud-app-locally). Apply all migrations to the disposable stack, use invited test accounts and keep server credentials out of the browser and repository.
 
-1. Create a free project at https://supabase.com, then run
-   `supabase/migrations/0001_beta.sql` in its SQL editor.
-2. Authentication → Sign In / Sign Ups → turn OFF "Allow new users
-   to sign up".
-3. Invite beta users via Authentication → Users → Invite user. The
-   invite link lands on `/auth/confirm` and drops them at `/account`,
-   where they set their password.
-4. Copy the project URL + anon key into `.env.local` (never commit
-   secrets; the service role key is not needed anywhere):
-
-```bash
-NEXT_PUBLIC_SUPABASE_URL=https://xyzcompany.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
-```
-
-First login reconciles once: cloud data wins when present (edits made
-while offline on a fresh device are discarded — single writer per
-account), otherwise a pre-cloud local snapshot uploads; a foreign
-account's cache is dropped locally and never uploaded. Signing out
-clears the on-device cache. Afterwards every edit syncs with a short
-debounce (last write wins).
+Legacy accounts sync a debounced snapshot (last write wins). Accounts cut over to versioned sync save budgets individually and can recover conflicting drafts without replacing the saved budget. Signing out clears the local account cache. See the [cutover checklist](docs/supabase-operations.md#cutover-checklist-for-68) for the distinction and [UI acceptance checks](docs/ui-acceptance.md) for a local rehearsal.
 
 ## Local Supabase and database safety
 
@@ -70,8 +49,8 @@ For cloud development, use a local Supabase stack and fictional data. See the [S
 
 1. https://vercel.com → Add New → Project → import
    `oscarfalero/presupuestador` (production branch `main`).
-2. Environment Variables (Production **and** Preview, so PR previews
-   can log in too):
+2. Set the Production environment variables. If a PR preview needs cloud
+   features, configure Preview with a separate test project and fictional data:
 
 ```bash
 NEXT_PUBLIC_SUPABASE_URL=https://xyzcompany.supabase.co
@@ -91,13 +70,17 @@ Custom domain: out of scope for now.
 ## Project layout
 
 ```
-app/page.tsx                          -> budget editor entry
-components/budget/BudgetEditor.tsx    -> v0 placeholder editor (read + meta edit + export)
-components/budget/BudgetPdfDocument.tsx -> client PDF (no breakdown)
-lib/budget-types.ts                   -> Budget / Chapter / Item / Breakdown model
-lib/calc.ts                           -> amounts, subtotals, VAT total, renumber()
-lib/store.ts                          -> Zustand store + localStorage persistence
-lib/exportExcel.ts                    -> client Excel export (no breakdown)
+app/page.tsx                              -> budgets workspace
+app/budgets/[id]/page.tsx                 -> budget editor
+app/account/page.tsx                     -> company and account settings
+app/account/preferences/page.tsx         -> internal budgeting preferences
+app/login/page.tsx                       -> closed-beta sign-in
+components/budget/BudgetTheme.module.css -> shared UI tokens
+components/budget/ManagedBudgetChat.tsx  -> account-gated agent panel
+lib/budget-types.ts                       -> budget, chapter, item and breakdown model
+lib/calc.ts                               -> amounts, subtotals, VAT and numbering
+lib/store.ts                             -> local budget store
+lib/clientExport.ts                      -> client-safe export projection
 ```
 
 ## Roadmap (see GitHub Issues)

@@ -1,10 +1,10 @@
-"use client";
-
 import { LoginForm } from "@/components/budget/LoginForm";
+import styles from "@/components/budget/BudgetEntry.module.css";
+import { stitchFonts } from "../stitch-fonts";
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-white px-6 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <main className={`${stitchFonts} ${styles.page}`}>
       <LoginForm />
     </main>
   );

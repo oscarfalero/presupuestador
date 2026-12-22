@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import styles from "./AccountPage.module.css";
 import { getBrowserClient } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
 
 /** Password set/change for invited accounts (closed beta has no signup). */
 export function PasswordForm() {
   const t = useStrings();
+  const id = useId();
   const [password, setPassword] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,35 +30,34 @@ export function PasswordForm() {
   }
 
   return (
-    <section className="mb-6 rounded-xl border border-zinc-200 px-4 py-3 dark:border-zinc-800">
-      <h2 className="mb-2 text-sm font-semibold">{t["auth.setPassword"]}</h2>
-      <form onSubmit={onSubmit} className="flex flex-col gap-2">
-        <input
-          type="password"
-          required
-          minLength={6}
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={t["auth.newPassword"]}
-          aria-label={t["auth.newPassword"]}
-          className="w-full rounded-xl border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 max-md:min-h-11"
-        />
-        {notice ? (
-          <p
-            role={notice.ok ? "status" : "alert"}
-            className={`text-sm ${notice.ok ? "text-green-700 dark:text-green-300" : "text-red-600 dark:text-red-400"}`}
-          >
-            {notice.text}
-          </p>
-        ) : null}
-        <button
-          type="submit"
-          disabled={busy || password.length < 6}
-          className="cursor-pointer self-start rounded-full bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200 max-md:min-h-11"
-        >
+    <section className={styles.panel}>
+      <header className={styles.panelHeader}>
+        <h2 id={`${id}-heading`}>{t["auth.setPassword"]}</h2>
+      </header>
+      <form onSubmit={onSubmit} method="post" aria-labelledby={`${id}-heading`} className={`${styles.fields} ${styles.passwordFields}`}>
+        <div className={styles.field}>
+          <label htmlFor={id}>{t["auth.newPassword"]}</label>
+          <input
+            id={id}
+            name="password"
+            type="password"
+            required
+            minLength={6}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-describedby={`${id}-hint`}
+          />
+        </div>
+        <button type="submit" disabled={busy || password.length < 6} className={styles.primary}>
           {t["auth.setPassword"]}
         </button>
+        <p id={`${id}-hint`} className={`${styles.wide} ${styles.hint}`}>{t["account.passwordHint"]}</p>
+        {notice && (
+          <p role={notice.ok ? "status" : "alert"} className={`${styles.wide} ${notice.ok ? styles.success : styles.error}`}>
+            {notice.text}
+          </p>
+        )}
       </form>
     </section>
   );
