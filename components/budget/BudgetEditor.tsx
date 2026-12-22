@@ -212,6 +212,8 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
           <SummaryBlock budget={budget} unpricedCount={unpriced.length} />
         </div>
 
+        <BudgetCommercialTerms budget={budget} />
+
         <section className={styles.chapters} aria-labelledby="budget-chapters-heading">
           <div className={styles.chaptersHeader}>
             <div className={styles.chapterHeading}>
@@ -262,8 +264,6 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
             </DragOverlay>
           </DndContext>
         </section>
-
-        <BudgetCommercialTerms budget={budget} />
       </div>
       <UndoToast />
     </div>

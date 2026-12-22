@@ -31,7 +31,7 @@ export function MetaFields({ budget }: { budget: Budget }) {
             <span>{t["meta.client"]}</span>
             <input value={budget.clientName} onChange={(e) => setMeta({ clientName: e.target.value })} placeholder={t["meta.clientPlaceholder"]} data-nav-id="meta:client" />
           </label>
-          <label>
+          <label className={styles.addressField}>
             <span>{t["meta.address"]}</span>
             <input value={budget.address} onChange={(e) => setMeta({ address: e.target.value })} placeholder={t["meta.address"]} data-nav-id="meta:address" />
           </label>

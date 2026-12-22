@@ -108,8 +108,9 @@
 }
 .feedback h1 { font: 700 18px/1.25 var(--display); letter-spacing: -.02em; }
 .metaBody, .summaryBody, .commercialBody { padding: 24px; }
-.metaFields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.metaFields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .metaFields label { display: grid; gap: 5px; min-width: 0; }
+.addressField { grid-column: 1 / -1; }
 .metaFields input, .summaryRows select, .documentField, .commercialField {
   min-width: 0;
   border: 1px solid var(--line);
