@@ -11,7 +11,6 @@
   --chrome-muted: #9ca3b2;
   --chrome-hover: #232734;
   --chrome-focus: #adc6ff;
-  --warning: #b45309;
   position: fixed;
   inset: auto var(--right) var(--bottom) auto;
   font-family: var(--stitch-body, var(--font-geist-sans)), sans-serif;
@@ -31,13 +30,6 @@
 
 .launcher { min-height: var(--launcher-height); }
 .launcher:is(:hover, [aria-expanded="true"]) { background: var(--chrome-hover); }
-.activityDot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--warning);
-}
 
 .panel {
   --primary: #004ac6;
@@ -68,7 +60,6 @@
   line-height: 1.4;
 }
 
-:global(.dark) .launcher { --warning: #fbc86a; }
 :global(.dark) .panel {
   --primary: #adc6ff;
   --on-primary: #002d75;

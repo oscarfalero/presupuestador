@@ -157,6 +157,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const pending = turns.find((turn) => turn.state === "pending");
   const workingTurnId = (submitted ?? pending)?.id;
   const working = workingTurnId !== undefined;
+  const shouldRead = open || working;
   const hasHistory = chats.some((chat) => chat.id === selected);
   const loadingHistory = selected !== null && hasHistory && !threads[selected];
   const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !chats.some((chat) => chat.id === selected)));
@@ -179,7 +180,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   }, [scope]);
 
   useEffect(() => {
-    if (!selected || !open || !eligible) return;
+    if (!selected || !shouldRead || !eligible) return;
     const chat = selected;
     const controller = new AbortController();
     let next: ReturnType<typeof setTimeout>;
@@ -205,7 +206,7 @@ function Session({ scope }: { scope: BudgetScope }) {
     }
     void read();
     return () => { controller.abort(); clearTimeout(next); };
-  }, [selected, open, eligible, scope, revision]);
+  }, [selected, shouldRead, eligible, scope, revision]);
 
   useEffect(() => { if (!eligible && dialog.current?.open) dialog.current.close(); }, [eligible]);
   const lastTurn = turns.at(-1);
@@ -314,6 +315,7 @@ function Session({ scope }: { scope: BudgetScope }) {
   const notice = selected ? notices[selected] : undefined;
   return <>
     {eligible && <button ref={launcher} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open}
+      aria-describedby={working ? `${id}-launcher-status` : undefined}
       onClick={() => {
         const panel = dialog.current;
         if (!panel) return;
@@ -324,9 +326,9 @@ function Session({ scope }: { scope: BudgetScope }) {
         setOpen(true);
       }}
       className={`${stitchFonts} ${styles.launcher} z-40 flex items-center gap-2 rounded-full px-6 text-sm font-medium shadow-lg`}>
-      <ChatIcon name="sparkle" />{t.assistant}
-      {(submitted || (open && pending)) && <span className={styles.activityDot} aria-hidden="true" />}
+      {working ? <WorkingSparkles size={18} /> : <ChatIcon name="sparkle" />}{t.assistant}
     </button>}
+    {eligible && working && <span id={`${id}-launcher-status`} hidden>{t.working}</span>}
     <dialog ref={dialog} id={id} aria-labelledby={`${id}-title`} onClose={() => {
       setOpen(false);
       setShowConversations(false);
