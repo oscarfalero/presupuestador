@@ -11,6 +11,10 @@
 
 Restaurar una partida crea una versión nueva sin cambiar el historial ni los demás elementos. Puedes pedir una versión anterior concreta. El chat no recupera partidas borradas. Si la versión cambia durante la operación, el asistente no sobrescribe la edición concurrente.
 
+## Originales y búsqueda pública
+
+La carga de originales está deshabilitada en producción. En desarrollo, solo una cuenta ficticia autorizada puede adjuntar a un chat nuevo para inspección de solo lectura. En ese chat no se puede buscar en la web, abrir ni guardar presupuestos. No uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
+
 ## Historial del piloto anterior
 
 Se retiraron el asistente anterior, la pantalla y API de propuestas, y la carga con extracción privada. No se borraron los registros históricos ni los objetos almacenados. Los presupuestos versionados, los originales del chat gestionado y el mantenimiento operativo tienen sus propios controles y políticas de retención.

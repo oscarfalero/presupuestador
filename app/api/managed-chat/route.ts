@@ -4,17 +4,13 @@ import { z } from "zod";
 import { AttachmentInputError } from "../../../lib/attachment-file";
 import { managedChatFiles, managedMaxTotalBytes } from "../../../lib/managed-chat-files";
 import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat } from "../../../lib/managed-chat";
-import { recoverManagedChats } from "../../../lib/managed-chat-recovery";
-import { managedHostedOriginalsBetaEnabled } from "../../../lib/managed-isolated-research";
-import { managedNativeWebEnabled } from "../../../lib/managed-native-web";
+import { managedOriginalsQaEnabled } from "../../../lib/managed-originals-policy";
 import { isExplicitCodeRequest } from "../../../lib/managed-chat-scope";
 import { isSameOrigin } from "../../../lib/web-request";
 
 export const maxDuration = 180;
 
 const uuid = z.uuid();
-const attachmentsEnabled = (accountId: string) => managedHostedOriginalsBetaEnabled(accountId) ||
-  (process.env.NODE_ENV !== "production" && process.env.MANAGED_CHAT_ORIGINALS === "1" && !managedNativeWebEnabled(accountId));
 const headers = { "Cache-Control": "private, no-store" };
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
 
@@ -35,12 +31,12 @@ export async function GET(request: Request) {
     const chat = query.get("chat");
     // A cached client may still ask for deltas. Never proxy unvalidated provider text.
     if (query.has("stream")) return json({ status: "stream_unavailable" }, 410);
-    if (chat === null) return json({ chats: await listManagedChats(scope), attachments: attachmentsEnabled(scope.accountId),
-      ...(managedHostedOriginalsBetaEnabled(scope.accountId) ? { attachmentsNewChatOnly: true } : {}) });
+    if (chat === null) {
+      const attachments = managedOriginalsQaEnabled(scope.accountId);
+      return json({ chats: await listManagedChats(scope), attachments, ...(attachments ? { attachmentsNewChatOnly: true } : {}) });
+    }
     if (!uuid.safeParse(chat).success) return json({ status: "invalid" }, 400);
-    const turns = await readManagedChat(scope, chat, undefined, { onHostedResearchWaiting: () => {
-      after(async () => { try { await recoverManagedChats(); } catch { /* The scheduled worker can recover this job. */ } });
-    } });
+    const turns = await readManagedChat(scope, chat);
     return turns ? json({ turns }) : json({ status: "not_found" }, 404);
   } catch { return json({ status: "unavailable" }, 503); }
 }
@@ -66,12 +62,10 @@ export async function POST(request: Request) {
     const attachments = form.getAll("files");
     if (!parsed.success || (parsed.data.replaceTurnId && attachments.length) || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
     if (isExplicitCodeRequest(parsed.data.message)) return json({ status: "outside_scope" }, 422);
-    if (attachments.length && !attachmentsEnabled(scope.accountId)) return json({ status: "attachments_disabled" }, 403);
+    if (attachments.length && !managedOriginalsQaEnabled(scope.accountId)) return json({ status: "attachments_disabled" }, 403);
     const files = await managedChatFiles(attachments as File[], parsed.data.turnId);
     const status = await startManagedChat(scope, parsed.data, files);
-    // Wake the leased worker for a hosted attachment, even if the browser closes before it needs research.
-    const hostedAttachment = files.length > 0 && managedHostedOriginalsBetaEnabled(scope.accountId);
-    if ((status === "started" || status === "pending") && (hostedAttachment || (process.env.MANAGED_CHAT_RECOVERY_SECRET?.trim().length ?? 0) < 32)) {
+    if ((status === "started" || status === "pending") && (process.env.MANAGED_CHAT_RECOVERY_SECRET?.trim().length ?? 0) < 32) {
       const { chatId, turnId } = parsed.data;
       after(async () => {
         // Bounded server-side reconciliation; an interrupted invocation can be recovered when the chat is reopened.
@@ -79,10 +73,8 @@ export async function POST(request: Request) {
         while (Date.now() < deadline) {
           await delay(4000);
           try {
-            let needsResearch = false;
-            const turns = await readManagedChat(scope, chatId, turnId, { onHostedResearchWaiting: () => { needsResearch = true; } });
+            const turns = await readManagedChat(scope, chatId, turnId);
             if (!turns?.some((turn) => turn.id === turnId && turn.state === "pending")) return;
-            if (needsResearch) await recoverManagedChats();
           } catch { /* Transient provider failure: retry within the time budget. */ }
         }
       });

@@ -1,6 +1,6 @@
 # Stop, clean up, and restore the managed assistant (#88)
 
-This procedure is for an operator on a verified target. Rehearse on the isolated stack with fictitious accounts and documents. Do not enable the assistant for real originals until the release conditions below are signed off.
+This procedure is for an operator on a verified target. Rehearse on the isolated stack with fictitious accounts and documents. Hosted original uploads are disabled. See the [security and data policy](managed-agent-safety.md) for residual risks and approval conditions.
 
 ## Emergency stop
 
@@ -24,7 +24,7 @@ node scripts/managed-chat-recovery.mjs --watch
 node scripts/managed-chat-recovery.mjs --lifecycle --watch
 ```
 
-The lifecycle call is authenticated independently of the managed-chat feature flag and continues during a database pause. It handles at most four provider sessions per pass and reports aggregate counts only. Alert on worker failure/missing heartbeat (e.g. five minutes), `repeated > 0`, or `local.overdue > 0`. Keep a dedicated provider pilot project with spend alerts and usage monitoring, and verify alert delivery with the operator before release. The app quota and USD 1.50 session target are not an invoice cap; OpenAI describes session spend checks as best effort; isolated research billed through Responses does not count toward that session target.
+The lifecycle call is authenticated independently of the managed-chat feature flag and continues during a database pause. It handles at most four provider sessions per pass and reports aggregate counts only. Alert on worker failure/missing heartbeat (e.g. five minutes), `repeated > 0`, or `local.overdue > 0`. Keep a dedicated provider pilot project with spend alerts and usage monitoring, and verify alert delivery with the operator before release. The app quota and USD 1.50 session target are not an invoice cap; OpenAI describes session spend checks as best effort. The separate Responses research callback has been retired.
 
 ## Retention and what verification means
 
