@@ -9,7 +9,7 @@ import styles from "./BudgetEditor.module.css";
 // dnd-kit generate IDs at runtime), so it must not be server-rendered:
 // SSR HTML would carry different IDs than the client hydration pass,
 // causing hydration mismatches (dnd-kit `DndDescribedBy-*` attributes).
-export const BudgetEditorCanvas = dynamic(
+const BudgetEditor = dynamic(
   () => import("./BudgetEditor").then((m) => m.BudgetEditor),
   {
     ssr: false,
@@ -27,5 +27,5 @@ function LoadingFallback() {
 }
 
 export function BudgetEditorLoader({ budgetId }: { budgetId: string }) {
-  return <CloudBudgetGate><BudgetEditorCanvas budgetId={budgetId} /></CloudBudgetGate>;
+  return <CloudBudgetGate><BudgetEditor budgetId={budgetId} /></CloudBudgetGate>;
 }

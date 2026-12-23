@@ -13,7 +13,7 @@ A simple localhost web app to create beautiful, well-structured budgets:
 - Per-item **internal price breakdown** (materials + source links, labor hours × rate, other costs, notes). **Editor-only: never shown to the client or included in client exports.**
 - Client **Excel and PDF export** (chapters, numbering, subtotals, VAT, total — no breakdown).
 
-The [managed assistant pilot](docs/assistant-pilot.md) adds an optional floating chat for direct budget edits. Access and native price research have separate gates. Original uploads are disabled on hosted deployments. In isolated development, the agent can prepare an editable draft that only the user can save; see the [security and data policy](docs/managed-agent-safety.md).
+The [managed assistant pilot](docs/assistant-pilot.md) adds an optional floating chat for direct budget edits. Access and native price research have separate gates. Original uploads are development-only and read-only; see the [security and data policy](docs/managed-agent-safety.md).
 
 ## Tech stack
 

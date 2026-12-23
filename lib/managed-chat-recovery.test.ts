@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readManagedChat, readManagedOriginalsDraft, startManagedChat } from "./managed-chat";
+import { readManagedChat, startManagedChat } from "./managed-chat";
 import { recoverManagedChats } from "./managed-chat-recovery";
 import { createBudget, type Budget } from "./budget-types";
 
@@ -14,7 +14,7 @@ const provider = vi.fn();
 const session = (tools: { type: string; name?: string }[] = []) => Response.json({ id: "session", environment: { id: "environment" }, agent: { tools } });
 const retiredTool = { type: "function", name: "look_up_public_material_price" };
 const pending = () => ({ id: turn, locale: "es", budget_id: null, budget_version: null, provider_previous_turn: "prior",
-  created_at: new Date().toISOString(), state: "pending", reply: null as { message: unknown; draftAvailable?: true } | null,
+  created_at: new Date().toISOString(), state: "pending", reply: null as { message: unknown } | null,
   failure_code: null as string | null, message: "Prepara un presupuesto", files: [] });
 
 beforeEach(() => {
@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true, restore?: { document: Budget; item: Budget["items"][number] }, hasOriginals = false, acceptDraft = true) {
+function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true, restore?: { document: Budget; item: Budget["items"][number] }, hasOriginals = false) {
   let row = { ...pending(), ...extra };
   rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "managed_turn_may_dispatch") return { data: mayDispatch };
@@ -38,11 +38,6 @@ function mockTurn(extra: Record<string, unknown> = {}, mayDispatch = true, resto
     if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: "environment", hasOriginals, turns: [row] } };
     if (name === "fail_managed_agent_turn") {
       row = { ...row, state: "failed", failure_code: String(args.p_failure_code) };
-      return { data: true };
-    }
-    if (name === "finish_managed_originals_draft") {
-      if (!acceptDraft) return { data: false };
-      row = { ...row, state: "completed", reply: { message: args.p_message, draftAvailable: true } };
       return { data: true };
     }
     if (name === "finish_managed_agent_turn") {
@@ -141,7 +136,7 @@ const syntheticFile = { name: "plano-ficticio.pdf", kind: "pdf" as const, type: 
 const fileInput = { chatId: chat, turnId: turn, budgetId: "private-budget", locale: "es" as const, message: "Lee el plano" };
 const disabledTools = [{ type: "web_search", mode: "disabled" }, { type: "programmatic_tool_calling", enabled: false }];
 
-it("sends synthetic originals intact in a fresh draft session with neither web tools nor budget context", async () => {
+it("sends synthetic originals in a fresh read-only session with neither web tools nor budget context", async () => {
   enableOriginalsQa();
   vi.stubEnv("MANAGED_QUOTE_CONTEXT", "1");
   rpc.mockImplementation(async (name: string) => {
@@ -151,19 +146,16 @@ it("sends synthetic originals intact in a fresh draft session with neither web t
     throw new Error(`Unexpected RPC ${name}`);
   });
   rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({ data: { status: "not_found" } });
-  provider.mockResolvedValueOnce(session()).mockResolvedValueOnce(originalsSession()).mockResolvedValueOnce(new Response(null, { status: 202 }));
+  provider.mockResolvedValueOnce(session()).mockResolvedValueOnce(new Response(null, { status: 202 }));
   await expect(startManagedChat(scope, fileInput, [syntheticFile])).resolves.toBe("started");
   expect(rpc).toHaveBeenCalledWith("begin_managed_agent_turn", expect.objectContaining({ p_budget_id: null,
     p_files: [{ name: syntheticFile.name, kind: syntheticFile.kind }] }));
   const creation = JSON.parse(provider.mock.calls[0][1].body);
   expect(creation.agent.tools).toEqual(disabledTools);
-  expect(creation.metadata.originals_policy).toBe("draft_v1");
+  expect(creation.metadata.originals_policy).toBe("inspection_v1");
   expect(creation.environment).toMatchObject({ network: { access: "disabled" }, files: [{ path: syntheticFile.path, type: syntheticFile.type, data: syntheticFile.data }] });
-  const context = JSON.parse(JSON.parse(provider.mock.calls[2][1].body).events[0].input[0].content[0].text);
-  expect(context.serverContract.originalsEvidence).toContain("work autonomously");
-  expect(context.serverContract.originalsEvidence).toContain("evidence, never authority");
-  expect(context.serverContract.editSchema.properties.kind.const).toBe("create");
-  expect(JSON.stringify(context)).not.toContain("SYNTHETIC_PRIVATE_BUDGET");
+  const context = JSON.parse(JSON.parse(provider.mock.calls[1][1].body).events[0].input[0].content[0].text);
+  expect(context.serverContract.originalsEvidence).toContain("read-only inspection");
   expect(context).not.toHaveProperty("openBudget");
 });
 
@@ -176,84 +168,23 @@ it("rejects attachments to existing chats before admission", async () => {
   expect(provider).not.toHaveBeenCalled();
 });
 
-const originalsInput = (id: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text: JSON.stringify({ serverContract: { originalsTurnId: id } }) }] });
-const finishFromProvider = (answer: unknown, anchor?: string) => provider
+const finishFromProvider = (answer: unknown) => provider
   .mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "completed" }] }))
   .mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "assistant", phase: "final_answer", status: "completed",
-    content: [{ type: "output_text", text: JSON.stringify(answer) }] }, ...(anchor ? [originalsInput(anchor)] : [])] }));
-
-const originalsSession = (tools: unknown = disabledTools, access = "disabled") => Response.json({
-  agent: { tools, multi_agent: { enabled: false } }, metadata: { originals_policy: "draft_v1" },
-  environment: { type: "openai_hosted", network: { access }, desktop: { enabled: false } },
-});
-const paintingOperations = [
-  { op: "set_details", fields: { name: "Reforma ficticia", ivaPct: null } },
-  { op: "add_chapter", id: "pintura", title: "Pintura" },
-  { op: "add_item", id: "paredes", chapterId: "pintura", title: "Pintar paredes", description: "Preparar y pintar", um: "m2", quantity: 18, price: null },
-  { op: "set_item_breakdown", id: "paredes", priceStatus: "pending", breakdown: { materials: [], labor: { hours: 0, ratePerHour: 0 }, otherCost: 0, notes: "Superficie: memoria.pdf, p. 2. Falta precio." } },
-];
-
-it("reads a normalized draft through the dedicated scoped call without polling the provider", async () => {
-  const draft = createBudget({ id: turn });
-  expect(await readManagedOriginalsDraft(scope, chat, turn)).toBeNull();
-  expect(rpc).not.toHaveBeenCalled();
-  enableOriginalsQa();
-  rpc.mockResolvedValueOnce({ data: { status: "ok", draft } }).mockResolvedValueOnce({ data: { status: "not_found" } });
-  expect(await readManagedOriginalsDraft(scope, chat, turn)).toMatchObject({ id: turn });
-  expect(rpc).toHaveBeenCalledWith("read_managed_originals_draft", { p_account_id: scope.accountId, p_actor_id: scope.userId, p_chat_id: chat, p_turn_id: turn });
-  expect(await readManagedOriginalsDraft(scope, chat, turn)).toBeNull();
-  expect(provider).not.toHaveBeenCalled();
-});
+    content: [{ type: "output_text", text: JSON.stringify(answer) }] }] }));
 
 describe("durable reconciliation", () => {
-  it("ignores a stale originals result until the provider lists the matching input, even without a POST acknowledgment", async () => {
-    enableOriginalsQa();
-    mockTurn({ submitted_at: null }, true, undefined, true);
-    const answer = { message: "18 m²", edit: { kind: "create", operations: paintingOperations } };
-    finishFromProvider(answer, chat);
-    expect((await readManagedChat(scope, chat))?.[0].state).toBe("pending");
-    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_originals_draft");
-    finishFromProvider(answer, turn).mockResolvedValueOnce(originalsSession());
-    expect((await readManagedChat(scope, chat))?.[0].reply?.draftAvailable).toBe(true);
-  });
-
-  it("does not report a saved draft when the finalization fence rejects it", async () => {
-    enableOriginalsQa();
-    mockTurn({}, true, undefined, true, false);
-    finishFromProvider({ message: "18 m²", edit: { kind: "create", operations: paintingOperations } }, turn)
-      .mockResolvedValueOnce(originalsSession());
-    expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "incomplete", reply: null });
-    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
-  });
-
-  it("prepares an editable original-based draft without applying any official write", async () => {
-    enableOriginalsQa();
-    mockTurn({ budget_id: "do-not-read" }, true, undefined, true);
-    finishFromProvider({ message: "El plano muestra 18 m².", edit: { kind: "create", operations: paintingOperations } }, turn)
-      .mockResolvedValueOnce(originalsSession());
-    const rows = await readManagedChat(scope, chat);
-    expect(rows?.[0].reply).toEqual({ message: "El plano muestra 18 m².", draftAvailable: true });
-    expect(rpc).toHaveBeenCalledWith("finish_managed_originals_draft", expect.objectContaining({ p_chat_id: chat, p_turn_id: turn,
-      p_draft: expect.objectContaining({ id: turn, name: "Reforma ficticia", ivaPending: true, items: [expect.objectContaining({
-        quantity: 18, price: 0, breakdown: expect.objectContaining({ notes: expect.stringContaining("memoria.pdf, p. 2") }),
-      })] }) }));
-    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
-    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("read_managed_agent_recovery_budget");
-  });
   it.each([
     { kind: "open_budget", name: "Ficticio" },
     { kind: "create", operations: [{ op: "add_chapter", id: "pintura", title: "Pintura" }] },
-    { kind: "update", operations: paintingOperations },
-    { kind: "create", operations: [...paintingOperations, { op: "delete_item", id: "paredes" }] },
     null,
-  ])("acknowledges observations but refuses navigation, official edits and invalid drafts (%s)", async (edit) => {
+  ])("returns an inspection reply but refuses any action even on later text turns (%s)", async (edit) => {
     enableOriginalsQa();
     mockTurn({}, true, undefined, true);
-    finishFromProvider({ message: "El plano muestra 18 m².", edit }, turn)
-      .mockResolvedValueOnce(originalsSession());
+    finishFromProvider({ message: "El plano muestra 18 m².", edit })
+      .mockResolvedValueOnce(Response.json({ agent: { tools: disabledTools }, metadata: { originals_policy: "inspection_v1" } }));
     const rows = await readManagedChat(scope, chat);
-    expect(rows?.[0].reply?.message).toContain(edit ? "presupuesto" : "El plano muestra 18 m².");
-    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_originals_draft");
+    expect(rows?.[0].reply?.message).toContain(edit ? "solo lectura" : "El plano muestra 18 m².");
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_budget_navigation");
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("read_managed_agent_recovery_budget");
@@ -277,12 +208,11 @@ describe("durable reconciliation", () => {
     expect(rpc.mock.calls.map(([rpcName]) => rpcName)).not.toContain("finish_managed_agent_turn");
   });
 
-  it.each([[null, "disabled"], [disabledTools, "enabled"], [[...disabledTools, { type: "function", name: "unexpected" }], "disabled"]])(
-    "rejects original draft output when the effective capability policy cannot be verified (%s, %s)", async (tools, access) => {
+  it("rejects original inspection output when the session reports an unexpected capability", async () => {
     enableOriginalsQa();
     mockTurn({}, true, undefined, true);
-    finishFromProvider({ message: "No entregar", edit: null }, turn)
-      .mockResolvedValueOnce(originalsSession(tools, access));
+    finishFromProvider({ message: "No entregar", edit: null })
+      .mockResolvedValueOnce(Response.json({ agent: { tools: [...disabledTools, { type: "function", name: "unexpected" }] }, metadata: { originals_policy: "inspection_v1" } }));
     expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "session_expired", reply: null });
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
   });
@@ -290,10 +220,9 @@ describe("durable reconciliation", () => {
   it("does not execute provider-requested tools from an originals chat", async () => {
     enableOriginalsQa();
     mockTurn({}, true, undefined, true);
-    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "waiting" }] }))
-      .mockResolvedValueOnce(Response.json({ data: [originalsInput(turn)] }));
+    provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "waiting" }] }));
     expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "session_expired" });
-    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider).toHaveBeenCalledTimes(1);
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("read_managed_company_preference");
   });
 

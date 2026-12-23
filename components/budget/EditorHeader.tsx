@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { Budget, BudgetItem } from "@/lib/budget-types";
 import { missingDocTexts } from "@/lib/calc";
 import { formatDateTime } from "@/lib/format";
-import { useEditorBudget } from "./editor-budget-store";
+import { useBudgetStore } from "@/lib/store";
 import { useLocale, useStrings } from "@/lib/locale";
 import { InlineText } from "./inline-fields";
 import { AccountMenu } from "./AccountMenu";
@@ -14,16 +14,7 @@ import styles from "./BudgetEditor.module.css";
 
 type ExportKind = "excel" | "pdf";
 
-export interface DraftHeader {
-  label: string;
-  locked: boolean;
-  action: ReactNode;
-  feedback: ReactNode;
-  onLeave: (event: { preventDefault(): void }) => void;
-}
-
 interface EditorHeaderProps {
-  draft?: DraftHeader;
   budget: Budget;
   unpriced: BudgetItem[];
   exporting: ExportKind | null;
@@ -50,8 +41,8 @@ function focusField(navId: string) {
   target.focus({ preventScroll: true });
 }
 
-export function EditorHeader({ budget, unpriced, draft, exporting, exportError, onExport }: EditorHeaderProps) {
-  const setMeta = useEditorBudget((s) => s.setMeta);
+export function EditorHeader({ budget, unpriced, exporting, exportError, onExport }: EditorHeaderProps) {
+  const setMeta = useBudgetStore((s) => s.setMeta);
   const t = useStrings();
   const locale = useLocale();
   const missingTexts = missingDocTexts(budget);
@@ -74,23 +65,23 @@ export function EditorHeader({ budget, unpriced, draft, exporting, exportError, 
       <div className={styles.headerInner}>
         <div className={styles.context}>
           <div className={styles.breadcrumb}>
-            <Link href="/" onNavigate={draft?.onLeave} className={styles.back}><HeaderIcon kind="back" />{t["budgets.title"]}</Link>
+            <Link href="/" className={styles.back}><HeaderIcon kind="back" />{t["budgets.title"]}</Link>
             <span className={styles.separator} aria-hidden="true">/</span>
             <h1 className={styles.title} aria-label={budget.name}>
-              {draft?.locked ? budget.name : <InlineText
+              <InlineText
                 value={budget.name}
                 onCommit={(name) => setMeta({ name })}
                 ariaLabel={t["budget.name"]}
                 required
                 navId="meta:name"
-              />}
+              />
             </h1>
-            {draft ? <span className={styles.syncStatus}>{draft.label}</span> : <SyncBadge />}
+            <SyncBadge />
           </div>
           {unpriced.length || missingTexts.length ? (
             <div className={styles.warnings}>
               {unpriced.length ? (
-                <button type="button" disabled={draft?.locked} className={styles.warning} title={t["unpriced.scrollHint"]} onClick={() => {
+                <button type="button" className={styles.warning} title={t["unpriced.scrollHint"]} onClick={() => {
                   const first = unpriced[0];
                   focusField(`item:${first.id}:${first.quantity === 0 ? "qty" : "price"}`);
                 }}>
@@ -99,7 +90,7 @@ export function EditorHeader({ budget, unpriced, draft, exporting, exportError, 
                 </button>
               ) : null}
               {missingTexts.length ? (
-                <button type="button" disabled={draft?.locked} className={styles.warning} title={t["doctexts.scrollHint"]} onClick={() => focusField(`meta:${missingTexts[0]}`)}>
+                <button type="button" className={styles.warning} title={t["doctexts.scrollHint"]} onClick={() => focusField(`meta:${missingTexts[0]}`)}>
                   <HeaderIcon kind="warning" />
                   {missingTexts.map((field) => t[`section.${field}`]).join(", ")}
                 </button>
@@ -108,8 +99,8 @@ export function EditorHeader({ budget, unpriced, draft, exporting, exportError, 
           ) : null}
         </div>
         <div className={styles.headerActions}>
-          {!draft && budget.updatedAt ? <span className={styles.edited}>{t["meta.lastModified"]}: {formatDateTime(budget.updatedAt, locale)}</span> : null}
-          {draft ? draft.action : <div
+          {budget.updatedAt ? <span className={styles.edited}>{t["meta.lastModified"]}: {formatDateTime(budget.updatedAt, locale)}</span> : null}
+          <div
             className={styles.export}
             ref={exportRegion}
             onBlur={(event) => {
@@ -138,10 +129,9 @@ export function EditorHeader({ budget, unpriced, draft, exporting, exportError, 
                 }}>{t[kind === "pdf" ? "header.exportPdf" : "header.exportExcel"]}</button>
               ))}
             </div>
-          </div>}
-          <AccountMenu placement="header" onNavigate={draft?.onLeave} />
+          </div>
+          <AccountMenu placement="header" />
         </div>
-        {draft?.feedback}
         {exportError ? <p className={styles.exportError} role="alert">{t["header.exportError"]}</p> : null}
       </div>
     </header>

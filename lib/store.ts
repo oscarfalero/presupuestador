@@ -1,4 +1,4 @@
-import { create, createStore, type StateCreator, type StoreApi } from "zustand";
+import { create, type StoreApi } from "zustand";
 import { persist } from "zustand/middleware";
 import { renumber } from "./calc";
 import { useCompanyStore } from "./company";
@@ -283,9 +283,10 @@ function backfillCreatedAt(
 
 type PersistedShape = Pick<BudgetState, "budgets" | "order" | "activeId">;
 
-const budgetState = (initialState: () => PersistedShape): StateCreator<BudgetState> => (
+export const useBudgetStore = create<BudgetState>()(
+  persist<BudgetState, [], [], PersistedShape>(
     (set, get) => ({
-      ...initialState(),
+      ...sampleState(),
       lastDeleted: null,
       setMeta: (patch) => {
         updateActive(set, get, (b) => {
@@ -596,18 +597,8 @@ const budgetState = (initialState: () => PersistedShape): StateCreator<BudgetSta
         });
       },
       setActiveBudget: (id) => set({ activeId: id }),
-      reset: () => set({ ...initialState(), lastDeleted: null }),
-    })
-);
-
-/** An editor session with neither persistence nor cloud subscribers. */
-export function createDraftBudgetStore(draft: Budget) {
-  return createStore(budgetState(() => ({ budgets: { [draft.id]: draft }, order: [draft.id], activeId: draft.id })));
-}
-
-export const useBudgetStore = create<BudgetState>()(
-  persist<BudgetState, [], [], PersistedShape>(
-    budgetState(sampleState),
+      reset: () => set({ ...sampleState(), lastDeleted: null }),
+    }),
     {
       name: "presupuestador-budgets-v1",
       partialize: (s): PersistedShape => ({ budgets: s.budgets, order: s.order, activeId: s.activeId }),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEditorBudget } from "./editor-budget-store";
+import { useBudgetStore } from "@/lib/store";
 import type { Budget } from "@/lib/budget-types";
 import { useStrings } from "@/lib/locale";
 import { IntroSection } from "./IntroSection";
@@ -8,7 +8,7 @@ import styles from "./BudgetEditor.module.css";
 
 /** Editable client-facing document information. */
 export function MetaFields({ budget }: { budget: Budget }) {
-  const setMeta = useEditorBudget((s) => s.setMeta);
+  const setMeta = useBudgetStore((s) => s.setMeta);
   const t = useStrings();
 
   return (

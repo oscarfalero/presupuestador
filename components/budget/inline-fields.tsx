@@ -229,12 +229,13 @@ export function InlineNumber({
       return true;
     }
     const parsed = Number(raw.replace(",", "."));
-    const issue = raw.trim() === "" || !Number.isFinite(parsed) ? t["field.invalidNumber"]
-      : parsed < min ? fmt(t["field.minNumber"], { n: min }) : "";
-    // Also expose validity synchronously to explicit whole-document approval.
-    inputRef.current?.setCustomValidity(issue);
-    if (issue) {
-      setError(issue);
+    if (raw.trim() === "" || !Number.isFinite(parsed)) {
+      setError(t["field.invalidNumber"]);
+      inputRef.current?.focus();
+      return false;
+    }
+    if (parsed < min) {
+      setError(fmt(t["field.minNumber"], { n: min }));
       inputRef.current?.focus();
       return false;
     }
@@ -281,7 +282,6 @@ export function InlineNumber({
         data-nav-id={navId}
         inputMode="decimal"
         onChange={(e) => {
-          e.currentTarget.setCustomValidity("");
           setDraft(e.target.value);
           setError(null);
         }}
