@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { AttachmentInputError } from "../../../lib/attachment-file";
 import { managedChatFiles, managedMaxTotalBytes } from "../../../lib/managed-chat-files";
-import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat } from "../../../lib/managed-chat";
+import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, readManagedOriginalsDraft, startManagedChat } from "../../../lib/managed-chat";
 import { managedOriginalsQaEnabled } from "../../../lib/managed-originals-policy";
 import { isExplicitCodeRequest } from "../../../lib/managed-chat-scope";
 import { isSameOrigin } from "../../../lib/web-request";
@@ -31,6 +31,13 @@ export async function GET(request: Request) {
     const chat = query.get("chat");
     // A cached client may still ask for deltas. Never proxy unvalidated provider text.
     if (query.has("stream")) return json({ status: "stream_unavailable" }, 410);
+    const draftId = query.get("draft");
+    if (draftId !== null) {
+      if (!uuid.safeParse(chat).success || !uuid.safeParse(draftId).success || chat === null) return json({ status: "invalid" }, 400);
+      if (!managedOriginalsQaEnabled(scope.accountId)) return json({ status: "not_found" }, 404);
+      const draft = await readManagedOriginalsDraft(scope, chat, draftId);
+      return draft ? json({ draft }) : json({ status: "not_found" }, 404);
+    }
     if (chat === null) {
       const attachments = managedOriginalsQaEnabled(scope.accountId);
       return json({ chats: await listManagedChats(scope), attachments, ...(attachments ? { attachmentsNewChatOnly: true } : {}) });

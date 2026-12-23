@@ -2,14 +2,14 @@
 
 import { IVA_PRESETS, type Budget } from "@/lib/budget-types";
 import { budgetSubtotal, budgetTotalWithIva, chapterSubtotal, isBudgetProvisional, round2 } from "@/lib/calc";
-import { useBudgetStore } from "@/lib/store";
+import { useEditorBudget } from "./editor-budget-store";
 import { useLocale, useStrings } from "@/lib/locale";
 import { fmt } from "@/lib/i18n";
 import { formatMoney } from "@/lib/format";
 import styles from "./BudgetEditor.module.css";
 
 export function SummaryBlock({ budget, chapters, unpricedCount }: { budget: Budget; chapters: Budget["chapters"]; unpricedCount: number }) {
-  const setMeta = useBudgetStore((s) => s.setMeta);
+  const setMeta = useEditorBudget((s) => s.setMeta);
   const t = useStrings();
   const locale = useLocale();
   const subtotal = budgetSubtotal(budget.items);

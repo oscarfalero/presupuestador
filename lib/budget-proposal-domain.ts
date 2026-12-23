@@ -14,11 +14,12 @@ const details = z.strictObject({
 const itemFields = {
   title, description: text, um: z.enum(UNITS), quantity: amount.nullable(), price: amount.nullable(),
 };
+const setDetails = z.strictObject({ op: z.literal("set_details"), fields: details });
+const addChapter = z.strictObject({ op: z.literal("add_chapter"), id: budgetIdSchema, title });
+const addItem = z.strictObject({ op: z.literal("add_item"), id: budgetIdSchema, chapterId: budgetIdSchema, ...itemFields });
 const operation = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("set_details"), fields: details }),
-  z.strictObject({ op: z.literal("add_chapter"), id: budgetIdSchema, title }),
+  setDetails, addChapter, addItem,
   z.strictObject({ op: z.literal("rename_chapter"), id: budgetIdSchema, title }),
-  z.strictObject({ op: z.literal("add_item"), id: budgetIdSchema, chapterId: budgetIdSchema, ...itemFields }),
   z.strictObject({ op: z.literal("update_item"), id: budgetIdSchema, fields: z.strictObject(itemFields).partial() }),
 ]);
 export const proposalOperations = z.array(operation).min(1).max(100);
@@ -33,17 +34,26 @@ const sourceUrl = z.url({ protocol: /^https?$/ }).max(2_000).refine((value) => {
   const url = new URL(value);
   return !url.username && !url.password;
 });
+const materialEvidence = z.strictObject({ id: budgetIdSchema, description: title, quantity: amount, price: amount,
+  sourceLabel: title, sourceUrl: sourceUrl.optional() });
 const setItemBreakdown = z.strictObject({
   op: z.literal("set_item_breakdown"), id: budgetIdSchema,
   priceStatus: z.enum(["calculated", "pending"]).optional(),
   // Older managed sessions may still emit this field. It no longer controls the price.
   applyToPrice: z.boolean().optional(),
   breakdown: z.strictObject({
-    materials: z.array(z.strictObject({ id: budgetIdSchema, description: title, quantity: amount, price: amount,
-      sourceLabel: title, sourceUrl: sourceUrl.optional() })).max(40),
+    materials: z.array(materialEvidence).max(40),
     labor: z.strictObject({ hours: amount, ratePerHour: amount }), otherCost: amount, notes: title,
   }),
 });
+// Original documents are evidence for a new draft, never for a write to an existing budget.
+const draftBreakdown = setItemBreakdown.omit({ applyToPrice: true }).extend({
+  breakdown: setItemBreakdown.shape.breakdown.extend({
+    materials: z.array(materialEvidence.omit({ sourceUrl: true })).max(40),
+  }),
+});
+export const originalsDraftOperations = z.array(z.discriminatedUnion("op", [setDetails, addChapter, addItem, draftBreakdown])).min(1).max(100);
+
 // Managed-only edits; historical proposal inputs are unchanged.
 export const managedProposalOperations = z.array(z.union([operation, setItemBreakdown,
   z.strictObject({ op: z.literal("move_item"), id: budgetIdSchema, toChapterId: budgetIdSchema }),

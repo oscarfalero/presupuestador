@@ -13,7 +13,7 @@ Restaurar una partida crea una versión nueva sin cambiar el historial ni los de
 
 ## Originales y búsqueda pública
 
-La carga de originales está deshabilitada en producción. En desarrollo, solo una cuenta ficticia autorizada puede adjuntar a un chat nuevo para inspección de solo lectura. En ese chat no se puede buscar en la web, abrir ni guardar presupuestos. No uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
+La carga de originales está deshabilitada en entornos alojados. En desarrollo, una cuenta ficticia autorizada puede adjuntar una memoria y fotos en un chat nuevo y pedir un presupuesto. Los archivos llegan intactos a OpenAI. El agente prepara capítulos y partidas, y deja pendientes los importes o las mediciones no justificados. Pulsa **Revisar borrador** para modificarlo en el editor habitual y **Guardar presupuesto** cuando quieras incorporarlo a tu lista. El chat no puede buscar en la web, abrir presupuestos existentes ni guardar por ti. No uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
 
 ## Historial del piloto anterior
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useBudgetStore, type DeletedSnapshot } from "@/lib/store";
+import type { DeletedSnapshot } from "@/lib/store";
+import { useEditorBudget } from "./editor-budget-store";
 import { fmt } from "@/lib/i18n";
 import { useStrings } from "@/lib/locale";
 import styles from "./BudgetFeedback.module.css";
@@ -13,15 +14,15 @@ const UNDO_SECONDS = 5;
  * UNDO_SECONDS; Ctrl/Cmd+Z (outside text fields) also undoes.
  */
 export function UndoToast() {
-  const lastDeleted = useBudgetStore((s) => s.lastDeleted);
+  const lastDeleted = useEditorBudget((s) => s.lastDeleted);
   if (!lastDeleted) return null;
   // Keyed by deletion time so the countdown restarts on every delete.
   return <ToastBody key={lastDeleted.at} snapshot={lastDeleted} />;
 }
 
 function ToastBody({ snapshot }: { snapshot: DeletedSnapshot }) {
-  const undoDelete = useBudgetStore((s) => s.undoDelete);
-  const dismissDelete = useBudgetStore((s) => s.dismissDelete);
+  const undoDelete = useEditorBudget((s) => s.undoDelete);
+  const dismissDelete = useEditorBudget((s) => s.dismissDelete);
   const t = useStrings();
   const [secondsLeft, setSecondsLeft] = useState(UNDO_SECONDS);
 

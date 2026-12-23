@@ -9,6 +9,7 @@ import { uid } from "@/lib/budget-types";
 import { useLocale } from "@/lib/locale";
 import type { ManagedTurnFailure } from "@/lib/managed-chat";
 import { managedNavigationTarget } from "@/lib/managed-navigation";
+import { managedDraftHref } from "./budget-draft-path";
 import { useBudgetStore } from "@/lib/store";
 import { useSyncStore, type BudgetScope } from "@/lib/sync-status";
 import { AssistantReplyText } from "./AssistantReplyText";
@@ -19,7 +20,7 @@ const limits = { file: 2_500_000, total: 3_500_000, count: 3 };
 type Chat = { id: string; title: string };
 type Turn = { id: string; message: string; files: { name: string }[]; state: "pending" | "completed" | "failed" | "superseded";
   canRevise?: boolean; revising?: boolean; failure?: ManagedTurnFailure | null;
-  reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected" } | null };
+  reply: { message: string; budgetId?: string; openBudgetId?: string; version?: number; writeStatus?: "applied" | "conflict" | "rejected"; draftAvailable?: true } | null };
 type ChatList = { chats: Chat[]; attachments?: boolean; attachmentsNewChatOnly?: boolean };
 type Draft = { message: string; files: File[] };
 const blank: Draft = { message: "", files: [] };
@@ -55,12 +56,12 @@ const copy = {
 
 const panelCopy = {
   es: {
-    context: "Presupuesto abierto", transcript: "Mensajes", you: "Tú", loading: "Cargando conversación…",
+    reviewDraft: "Revisar borrador", context: "Presupuesto abierto", transcript: "Mensajes", you: "Tú", loading: "Cargando conversación…",
     prompt: "Pregunta o pide un cambio…", latest: "Ir al último mensaje",
     editTitle: "¿Qué quieres revisar?", editHint: "Pregunta por una partida o describe qué quieres cambiar en este presupuesto.",
   },
   en: {
-    context: "Open budget", transcript: "Messages", you: "You", loading: "Loading conversation…",
+    reviewDraft: "Review draft", context: "Open budget", transcript: "Messages", you: "You", loading: "Loading conversation…",
     prompt: "Ask a question or request a change…", latest: "Go to latest message",
     editTitle: "What would you like to review?", editHint: "Ask about a line item or describe what you want to change in this budget.",
   },
@@ -465,6 +466,8 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
           ))}
           {display.map((turn) => {
             const destination = managedNavigationTarget(turn.reply);
+            const draftHref = turn.state === "completed" && turn.reply?.draftAvailable === true
+              ? managedDraftHref(selected, turn.id) : null;
             return <div key={turn.id} className="space-y-3">
               <div className={styles.userMessage}>
                 <span className="sr-only">{ui.you}: </span>
@@ -487,6 +490,7 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
                 {turn.reply.writeStatus === "conflict" && <p>{t.conflict}</p>}
                 {turn.reply.writeStatus === "rejected" && <p>{t.rejected}</p>}
                 {destination && <p className="mt-1 font-medium">{turn.reply.version ? `${t.saved} ${turn.reply.version}. ` : ""}<Link href={destination} className="inline-flex min-h-9 items-center underline underline-offset-4">{t.view}</Link></p>}
+                {draftHref && <p className="mt-1 font-medium"><Link href={draftHref} prefetch={false} className="inline-flex min-h-9 items-center underline underline-offset-4">{ui.reviewDraft}</Link></p>}
               </div>}
               {turn.state === "failed" && <div className={`${styles.error} space-y-1`}>
                 {turn.failure ? <>

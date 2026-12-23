@@ -1,13 +1,13 @@
 "use client";
 
 import type { Budget } from "@/lib/budget-types";
-import { useBudgetStore } from "@/lib/store";
+import { useEditorBudget } from "./editor-budget-store";
 import { useStrings } from "@/lib/locale";
 import { InlineText } from "./inline-fields";
 import styles from "./BudgetEditor.module.css";
 
 export function BudgetCommercialTerms({ budget }: { budget: Budget }) {
-  const setMeta = useBudgetStore((s) => s.setMeta);
+  const setMeta = useEditorBudget((s) => s.setMeta);
   const t = useStrings();
   return (
     <section className={styles.card} aria-labelledby="budget-terms-heading">

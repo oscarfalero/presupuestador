@@ -18,11 +18,11 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useShallow } from "zustand/react/shallow";
-import { useBudgetStore } from "@/lib/store";
+import { useEditorBudget, useEditorStore } from "./editor-budget-store";
 import { isUnpriced } from "@/lib/calc";
 import { exportBudgetToExcel, slugify } from "@/lib/exportExcel";
 import { ChapterBlock } from "./ChapterBlock";
-import { EditorHeader } from "./EditorHeader";
+import { EditorHeader, type DraftHeader } from "./EditorHeader";
 import { MetaFields } from "./MetaFields";
 import { SummaryBlock } from "./SummaryBlock";
 import { BudgetCommercialTerms } from "./BudgetCommercialTerms";
@@ -59,23 +59,23 @@ const detectLedgerCollision: CollisionDetection = (args) => {
 };
 
 /** Document canvas and sortable chapters. */
-export function BudgetEditor({ budgetId }: { budgetId: string }) {
+export function BudgetEditor({ budgetId, draft }: { budgetId: string; draft?: DraftHeader }) {
+  const store = useEditorStore();
   const {
     addChapter, renameChapter, removeChapter, addItem, updateItem, removeItem, moveItem, moveChapterTo,
     updateBreakdown, addMaterial, updateMaterial, removeMaterial,
-  } = useBudgetStore(useShallow((s) => ({
+  } = useEditorBudget(useShallow((s) => ({
     addChapter: s.addChapter, renameChapter: s.renameChapter, removeChapter: s.removeChapter,
     addItem: s.addItem, updateItem: s.updateItem, removeItem: s.removeItem, moveItem: s.moveItem,
     moveChapterTo: s.moveChapterTo, updateBreakdown: s.updateBreakdown, addMaterial: s.addMaterial,
     updateMaterial: s.updateMaterial, removeMaterial: s.removeMaterial,
   })));
-  const setActiveBudget = useBudgetStore((s) => s.setActiveBudget);
-  const budget = useBudgetStore((s) => s.budgets[budgetId]);
+  const budget = useEditorBudget((s) => s.budgets[budgetId]);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
 
   useEffect(() => {
-    setActiveBudget(budgetId);
-  }, [budgetId, setActiveBudget]);
+    if (store.getState().activeId !== budgetId) store.getState().setActiveBudget(budgetId);
+  }, [budgetId, store]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -122,8 +122,8 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
   // Export the route's document, not whichever budget becomes active
   // if the user navigates while the libraries are loading.
   const handleExport = async (kind: "excel" | "pdf") => {
-    if (exporting) return;
-    const current = useBudgetStore.getState().budgets[budgetId];
+    if (draft || exporting) return;
+    const current = store.getState().budgets[budgetId];
     if (!current) return;
     setExporting(kind);
     setExportError(false);
@@ -214,10 +214,12 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
     }
   };
 
+  const Canvas = draft ? "fieldset" : "div";
   return (
-    <div data-budget-editor={budgetId}>
-      <EditorHeader budget={budget} unpriced={unpriced} exporting={exporting} exportError={exportError} onExport={(kind) => void handleExport(kind)} />
-      <div className={styles.canvas}>
+    <div data-budget-editor={draft ? undefined : budgetId} data-budget-draft-editor={draft ? budgetId : undefined}>
+      <EditorHeader budget={budget} unpriced={unpriced} draft={draft} exporting={exporting} exportError={exportError} onExport={(kind) => void handleExport(kind)} />
+      <Canvas className={styles.canvas} disabled={draft?.locked}>
+        {draft && <legend className="sr-only">{draft.label}</legend>}
         <div className={styles.twoColumns}>
           <MetaFields budget={budget} />
           <SummaryBlock budget={budget} chapters={chapters} unpricedCount={unpriced.length} />
@@ -275,8 +277,8 @@ export function BudgetEditor({ budgetId }: { budgetId: string }) {
             </DragOverlay>
           </DndContext>
         </section>
-      </div>
-      <UndoToast />
+      </Canvas>
+      {!draft?.locked && <UndoToast />}
     </div>
   );
 }

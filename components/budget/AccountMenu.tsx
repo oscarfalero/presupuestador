@@ -8,7 +8,7 @@ import { useBudgetStore } from "@/lib/store";
 import { clearLocalCache } from "@/lib/cloud";
 import { getBrowserClient, isCloudEnabled, sessionEmail } from "@/lib/supabase";
 import { useStrings } from "@/lib/locale";
-import type { SyncStatus } from "@/lib/sync-status";
+import { useSyncStore, type SyncStatus } from "@/lib/sync-status";
 import { useAppliedTheme } from "@/components/ThemeToggle";
 import styles from "./BudgetWorkspace.module.css";
 import editorStyles from "./BudgetEditor.module.css";
@@ -66,8 +66,9 @@ function LogoutIcon() {
   );
 }
 
-export function AccountMenu({ placement = "workspace", sidebarStatus }: {
+export function AccountMenu({ placement = "workspace", sidebarStatus, onNavigate }: {
   placement?: "workspace" | "header";
+  onNavigate?: (event: { preventDefault(): void }) => void;
   sidebarStatus?: { status: SyncStatus; label: string };
 }) {
   const name = useCompanyStore((s) => s.profile.name).trim();
@@ -151,11 +152,11 @@ export function AccountMenu({ placement = "workspace", sidebarStatus }: {
           className={`${menu.panel} ${placement === "header" ? editorStyles.accountPanel : styles.accountPanel}`}
         >
           {accountEmail ? <p className={menu.email} title={accountEmail}>{accountEmail}</p> : null}
-          <Link href="/account" onClick={() => setOpen(false)} className={menu.item}>
+          <Link href="/account" onNavigate={onNavigate} onClick={() => setOpen(false)} className={menu.item}>
             <UserIcon />
             {t["account.title"]}
           </Link>
-          <Link href="/account/preferences" onClick={() => setOpen(false)} className={menu.item}>
+          <Link href="/account/preferences" onNavigate={onNavigate} onClick={() => setOpen(false)} className={menu.item}>
             <SlidersIcon />
             {t["account.preferences"]}
           </Link>
@@ -179,10 +180,20 @@ export function AccountMenu({ placement = "workspace", sidebarStatus }: {
                 const client = getBrowserClient();
                 if (!client) return;
                 setSigningOut(true);
-                await client.auth.signOut();
+                // Invalidate scoped reviews immediately, not after the network round trip.
+                useSyncStore.getState().setBudgetReady(false);
+                useSyncStore.getState().setBudgetScope(null);
+                try {
+                  const { error } = await client.auth.signOut();
+                  if (error) throw error;
+                } catch {
+                  // Re-bootstrap the current session if sign-out could not complete.
+                  window.location.reload();
+                  return;
+                }
                 // Drop the account's cache: the next login re-pulls
                 // from the cloud, never pushing stale residue.
-                useBudgetStore.setState({ budgets: {}, order: [], activeId: null });
+                useBudgetStore.setState({ budgets: {}, order: [], activeId: null, lastDeleted: null });
                 useCompanyStore.setState({ profile: emptyCompany() });
                 clearLocalCache();
                 setOpen(false);

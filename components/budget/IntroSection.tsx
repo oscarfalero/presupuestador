@@ -1,13 +1,13 @@
 "use client";
 
-import { useBudgetStore } from "@/lib/store";
+import { useEditorBudget } from "./editor-budget-store";
 import { useStrings } from "@/lib/locale";
 import { InlineText } from "./inline-fields";
 import styles from "./BudgetEditor.module.css";
 
 /** Free-text presentation shown unlabeled in the exports. */
 export function IntroSection({ intro }: { intro: string }) {
-  const setMeta = useBudgetStore((s) => s.setMeta);
+  const setMeta = useEditorBudget((s) => s.setMeta);
   const t = useStrings();
 
   return (

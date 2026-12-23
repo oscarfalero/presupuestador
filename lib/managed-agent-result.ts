@@ -17,13 +17,21 @@ export function managedAgentFinalText(payload: unknown) {
 }
 
 export function managedAgentRevisionEvidence(payload: unknown, revisionToken: string) {
+  return inputEvidence(payload, "revisionToken", revisionToken);
+}
+
+export function managedAgentOriginalsEvidence(payload: unknown, turnId: string) {
+  return inputEvidence(payload, "originalsTurnId", turnId);
+}
+
+function inputEvidence(payload: unknown, key: string, value: string) {
   const { data } = itemsSchema.parse(payload);
   const anchor = data.findIndex((item) => item.type === "message" && item.role === "user" &&
     (textParts.safeParse(item.content).data ?? []).some((part) => {
       if (part.type !== "input_text" || !part.text) return false;
       try {
         const body: unknown = JSON.parse(part.text);
-        return z.object({ serverContract: z.object({ revisionToken: z.literal(revisionToken) }) }).safeParse(body).success;
+        return z.object({ serverContract: z.object({ [key]: z.literal(value) }) }).safeParse(body).success;
       } catch { return false; }
     }));
   // In a steered turn, older final items must not qualify even if the new message is later appended to the same turn.

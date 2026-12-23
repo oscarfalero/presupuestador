@@ -33,7 +33,7 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
     if (!client) return;
     const scope = `presupuestador-pending-v1:${initial.userId}:${initial.accountId}`;
     const companyIo = supabaseCompanyIo(client);
-    const { setStatus, setBudgetReady } = useSyncStore.getState();
+    const { setStatus, setBudgetReady, budgetScope } = useSyncStore.getState();
     const versions = new Map<string, number>();
     const received = new Map<string, number>();
     const hints = new Map<string, number>();
@@ -50,7 +50,7 @@ export function VersionedCloudSync({ initial, isCurrent }: { initial: Initial; i
     let timer: ReturnType<typeof setTimeout> | undefined;
     let companyBaseline = emptyCompany();
     const unsubs: (() => void)[] = [];
-    const alive = () => !cancelled && isCurrent();
+    const alive = () => !cancelled && isCurrent() && useSyncStore.getState().budgetScope === budgetScope;
 
     function updateNotice() {
       if (!alive()) return;

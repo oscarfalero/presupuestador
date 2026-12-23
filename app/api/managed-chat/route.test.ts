@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 
-const chat = vi.hoisted(() => ({ enabled: vi.fn(), access: vi.fn(), list: vi.fn(), read: vi.fn(), start: vi.fn() }));
+const chat = vi.hoisted(() => ({ enabled: vi.fn(), access: vi.fn(), list: vi.fn(), read: vi.fn(), readDraft: vi.fn(), start: vi.fn() }));
 vi.mock("../../../lib/managed-chat", async (load) => ({
   ...(await load<typeof import("../../../lib/managed-chat")>()), managedChatEnabled: chat.enabled, managedChatAccess: chat.access,
-  listManagedChats: chat.list, readManagedChat: chat.read, startManagedChat: chat.start,
+  listManagedChats: chat.list, readManagedChat: chat.read, readManagedOriginalsDraft: chat.readDraft, startManagedChat: chat.start,
 }));
 vi.mock("server-only", () => ({}));
 const origin = "http://127.0.0.1:3005";
@@ -50,6 +50,28 @@ describe("managed chat route", () => {
     expect(response.status).toBe(410);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ status: "stream_unavailable" });
+    expect(chat.read).not.toHaveBeenCalled();
+  });
+
+  it("returns a draft only for the authenticated QA scope and never via regular history or streaming", async () => {
+    const draftUrl = `${url}?chat=${chatId}&draft=${jobId}`;
+    expect((await GET(new Request(draftUrl, { headers }))).status).toBe(404);
+    expect(chat.readDraft).not.toHaveBeenCalled();
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("MANAGED_CHAT_ORIGINALS", "1");
+    vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "0");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321");
+    vi.stubEnv("MANAGED_ORIGINALS_QA_ACCOUNT", headers["X-Budget-Account"]);
+    chat.access.mockResolvedValueOnce(false);
+    expect((await GET(new Request(draftUrl, { headers }))).status).toBe(403);
+    expect((await GET(new Request(`${url}?chat=${chatId}&draft=invalid`, { headers }))).status).toBe(400);
+    expect((await GET(new Request(`${draftUrl}&stream=1`, { headers }))).status).toBe(410);
+    expect(chat.readDraft).not.toHaveBeenCalled();
+    chat.readDraft.mockResolvedValueOnce({ id: jobId });
+    const response = await GET(new Request(draftUrl, { headers }));
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ draft: { id: jobId } });
+    expect(chat.readDraft).toHaveBeenCalledWith({ userId: headers["X-Budget-User"], accountId: headers["X-Budget-Account"] }, chatId, jobId);
     expect(chat.read).not.toHaveBeenCalled();
   });
 
