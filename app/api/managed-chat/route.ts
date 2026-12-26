@@ -80,7 +80,7 @@ export async function POST(request: Request) {
       });
     }
     const codes = { existing: 202, started: 202, pending: 202, expired: 409, attachments_new_chat: 409, revision_conflict: 409, busy: 409, limited: 429, invalid: 400,
-      forbidden: 403, not_found: 404, unavailable: 503 };
+      budget_target_required: 422, forbidden: 403, not_found: 404, unavailable: 503 };
     return json({ status }, codes[status]);
   } catch (error) {
     if (error instanceof AttachmentInputError) return json({ status: error.status }, error.status === "too_large" ? 413 : 400);

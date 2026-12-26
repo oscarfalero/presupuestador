@@ -166,7 +166,7 @@ textarea.documentField { resize: vertical; }
   .breadcrumb { gap: 6px; flex-wrap: wrap; }
   .title { flex: 1; font-size: 19px; }
   .title button, .title input { min-height: 36px; }
-  .headerActions { margin-inline-start: auto; }
+  .headerActions { margin-inline-start: auto; max-width: 100%; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .canvas { padding-block-start: 18px; gap: 22px; }
   .twoColumns { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .cardHeader, .documentBody, .summaryBody { padding-inline: 14px; }

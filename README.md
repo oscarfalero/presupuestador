@@ -87,5 +87,5 @@ lib/clientExport.ts                      -> client-safe export projection
 
 - v0.1 editor: inline editing, chapters/items CRUD, dnd-kit reorder, breakdown panel
 - v0.2 polish: budgets list, duplicate, Excel/PDF design parity, validation
-- AI: [managed chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits and item recovery. See the [operations runbook](docs/supabase-operations.md) for admission and offline safety checks.
+- AI: [managed chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits. Use **Version history** in the editor to restore a complete earlier budget as a new version. See the [operations runbook](docs/supabase-operations.md) for admission and offline safety checks.
 - v2 accounts: users, onboarding/setup, favourite suppliers

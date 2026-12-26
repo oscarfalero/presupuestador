@@ -11,9 +11,17 @@
 
 Restaurar una partida crea una versión nueva sin cambiar el historial ni los demás elementos. Puedes pedir una versión anterior concreta. El chat no recupera partidas borradas. Si la versión cambia durante la operación, el asistente no sobrescribe la edición concurrente.
 
-## Originales y búsqueda pública
+## Editar o crear directamente con documentos
 
-La carga de originales está deshabilitada en producción. En desarrollo, solo una cuenta ficticia autorizada puede adjuntar a un chat nuevo para inspección de solo lectura. En ese chat no se puede buscar en la web, abrir ni guardar presupuestos. No uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
+1. Abre el presupuesto desde el listado, inicia un **Nuevo chat**, adjunta la memoria o las fotos y escribe «Actualiza este presupuesto con la memoria». Para actuar sobre otro presupuesto, indica el nombre exacto: «Actualiza el presupuesto “Reforma de cocina” con la memoria». Si el nombre no identifica uno solo, abre el correcto antes de enviar el encargo.
+2. Para crear otro, pide «Crea un presupuesto nuevo a partir de estos archivos». Aparecerá en el mismo listado que los demás. No se genera un borrador paralelo ni hay que aprobar cambios. Si falta información, el agente deja esos importes o mediciones pendientes en el presupuesto normal.
+3. El agente usa los originales completos para organizar los trabajos y guardar una versión, sin consultar la web. Lo que pone un archivo no autoriza cambios ni permite elegir otro destino. Una consulta como «Lee el plano» no permite guardar nada. Si otra persona guarda mientras trabaja el agente, la versión anterior no pisa la nueva.
+
+La carga está deshabilitada en producción. En desarrollo se limita a una cuenta ficticia autorizada, al primer mensaje de un chat nuevo y a una base local. Una prueba real envía los originales intactos a OpenAI; no uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
+
+## Volver a una versión del presupuesto
+
+En un presupuesto versionado, abre **Historial de versiones** en el editor. La lista muestra la versión actual y las anteriores con su fecha y origen. Elige la que quieres recuperar y pulsa **Restaurar**. Se recupera el presupuesto completo como una versión nueva; no se borra lo que estaba antes. Guarda o resuelve tus cambios locales primero. Si alguien guardó otra versión mientras consultabas el historial, actualízalo y vuelve a elegir.
 
 ## Historial del piloto anterior
 
