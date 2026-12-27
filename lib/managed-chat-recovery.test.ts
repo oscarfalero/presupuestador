@@ -146,8 +146,17 @@ const originalSession = (tools: unknown[] = disabledTools, limit: number | null 
   environment: { type: "openai_hosted", network: { access: "disabled" }, desktop: { enabled: false } },
 });
 
-it("sends synthetic originals in a fresh read-only session with neither web tools nor budget context", async () => {
+it.each(["local", "pilot"])("sends originals with neither web tools nor budget context (%s)", async (mode) => {
   enableOriginalsQa();
+  if (mode === "pilot") {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
+    vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", scope.accountId);
+    vi.stubEnv("MANAGED_ORIGINALS_PILOT_ACCOUNTS", scope.accountId);
+    vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
+    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", scope.accountId);
+  }
   vi.stubEnv("MANAGED_QUOTE_CONTEXT", "1");
   rpc.mockImplementation(async (name: string) => {
     if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: null, environmentId: null, hasOriginals: true, turns: [] } };

@@ -1,9 +1,14 @@
 import "server-only";
-import { accountIsListed } from "./assistant-admission";
+import { accountIsListed, isAssistantAccountInvited } from "./assistant-admission";
 
-// Synthetic original-assisted edits are opt-in on a disposable local stack only.
-// Obsolete hosted beta flags cannot grant admission.
-export function managedOriginalsQaEnabled(accountId: string) {
+export function managedOriginalsPilotEnabled(accountId: string) {
+  return process.env.NODE_ENV === "production" && process.env.VERCEL_ENV === "production" &&
+    isAssistantAccountInvited(accountId) && accountIsListed(accountId, process.env.MANAGED_ORIGINALS_PILOT_ACCOUNTS);
+}
+
+// The old beta flags never grant admission. Local QA remains isolated from hosted accounts.
+export function managedOriginalsEnabled(accountId: string) {
+  if (managedOriginalsPilotEnabled(accountId)) return true;
   return process.env.NODE_ENV === "development" && process.env.MANAGED_CHAT_ORIGINALS === "1" &&
     process.env.MANAGED_NATIVE_WEB_SEARCH !== "1" &&
     /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") &&
