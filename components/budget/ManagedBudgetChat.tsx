@@ -70,10 +70,6 @@ const attachmentsBetaCopy = {
   es: "Para adjuntar archivos, inicia un chat nuevo.",
   en: "Start a new chat to attach files.",
 };
-const attachmentDevHint = {
-  es: "Usa solo archivos ficticios. Prueba «Actualiza este presupuesto con la memoria» o «Crea un presupuesto nuevo».",
-  en: "Use fictional files only. Try ‘Update this budget using the file’ or ‘Create a new budget’.",
-};
 const attachmentsDisabledCopy = {
   es: "No se admiten adjuntos en este piloto. Quita el archivo para enviar solo el texto.",
   en: "This pilot does not accept attachments. Remove the file to send just the text.",
@@ -243,7 +239,6 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
   const hasHistory = chats.some((chat) => chat.id === selected);
   const loadingHistory = hasHistory && !threads[selected];
   const canAttach = attachmentsEnabled && (!attachmentsNewChatOnly || (!turns.length && !hasHistory));
-  const showAttachmentHint = process.env.NODE_ENV === "development" && canAttach && attachmentsNewChatOnly;
   const replaceTurnId = !submitted && pending?.canRevise && !draft.files.length ? pending.id : undefined;
 
   const revokeAccess = useCallback(() => {
@@ -521,14 +516,13 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
         <form onSubmit={(event) => void send(event)} className={styles.composer}>
           <div className={styles.composerDetails}>
             {(notice || offline) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale] : notice === "budget_target_required" ? targetCopy[locale] : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
-            {showAttachmentHint && <p id={`${id}-attachments-hint`} className={`${styles.muted} mb-2 text-xs`}>{attachmentDevHint[locale]}</p>}
             {draft.files.length > 0 && <ul className="mb-2 flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
               <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}
                 className={styles.fileChip}><ChatIcon name="document" /><span className="truncate">{file.name}</span><ChatIcon name="remove" /></button></li>)}</ul>}
           </div>
           <div className={styles.composerRow}>
             {canAttach && <label title={t.upload} className={`${styles.attach} grid size-11 shrink-0 place-items-center`}>
-              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} aria-describedby={showAttachmentHint ? `${id}-attachments-hint` : undefined} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
+              <span className="sr-only">{t.upload}</span><input type="file" className="sr-only" disabled={working} multiple accept=".pdf,.xlsx,.jpg,.jpeg,.png"
                 onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ""; }} />
               <ChatIcon name="attach" />
             </label>}
