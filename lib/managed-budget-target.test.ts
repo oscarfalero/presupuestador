@@ -19,6 +19,7 @@ describe("managed budget target comes from a single typed instruction", () => {
     ["Prepara el presupuesto de la memoria", "read"],
     ["Crea un presupuesto nuevo a partir de la memoria", "create"],
     ["Prepara un presupuesto para el baño", "create"],
+    ["Quiero un presupuesto completo a partir de la memoria", "create"],
   ])("does not infer another destination: %s", (request, kind) => {
     expect(managedBudgetIntent(request)).toEqual({ kind });
   });

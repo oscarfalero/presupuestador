@@ -2,7 +2,7 @@
 export type ManagedBudgetIntent = { kind: "read" | "create" | "current" | "ambiguous" } | { kind: "named"; name: string };
 
 const polite = /^(?:por favor,?\s+|please\s+)/iu;
-const createVerb = /^(?:crea(?:me)?|créame|prepara(?:me)?|prepárame|haz(?:me)?|genera(?:me)?|elabora(?:me)?|create|make|prepare|build)\s+(?:(?:un|una|a|an)\s+(?:(?:nuevo|nueva|new)\s+)?|(?:nuevo|nueva|new)\s+)(?:presupuesto|budget|estimate|quote)\b/iu;
+const createVerb = /^(?:crea(?:me)?|créame|prepara(?:me)?|prepárame|haz(?:me)?|genera(?:me)?|elabora(?:me)?|quiero|necesito|create|make|prepare|build)\s+(?:(?:un|una|a|an)\s+(?:(?:nuevo|nueva|new)\s+)?|(?:nuevo|nueva|new)\s+)(?:presupuesto|budget|estimate|quote)\b/iu;
 const editVerb = /^(?:actualiza|edita|modifica|completa|añade|agrega|cambia|incorpora|ajusta|elimina|quita|sustituye|update|edit|revise|complete|add|change|remove|adjust|replace)\b\s*/iu;
 const namedDestination = /^(?:(?:el|the)\s+)?(?:presupuesto|budget|estimate|quote)\s+(?:llamado\s+|named\s+)?(?:«([^»]+)»|“([^”]+)”|"([^"]+)"|#([\p{L}\p{N}][\p{L}\p{N}_.-]*))/iu;
 const currentDestination = /^(?:(?:este|this|current|open)\s+(?:presupuesto|budget|estimate|quote)|(?:el\s+)?(?:presupuesto|budget|estimate|quote)\s+(?:actual|abierto))\b/iu;
