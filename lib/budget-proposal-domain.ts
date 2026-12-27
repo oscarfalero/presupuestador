@@ -40,7 +40,9 @@ const setItemBreakdown = z.strictObject({
   applyToPrice: z.boolean().optional(),
   breakdown: z.strictObject({
     materials: z.array(z.strictObject({ id: budgetIdSchema, description: title, quantity: amount, price: amount,
-      sourceLabel: title, sourceUrl: sourceUrl.optional(), marketReceipt: z.string().regex(/^[\w-]{43}$/).optional() })).max(40),
+      sourceLabel: title, sourceUrl: sourceUrl.optional(), marketReceipt: z.string().regex(/^[\w-]{43}$/).optional(),
+      marketPackLitres: z.number().positive().max(10_000).nullable().optional(),
+      marketLitres: z.number().positive().max(10_000).optional() })).max(40),
     labor: z.strictObject({ hours: amount, ratePerHour: amount }), otherCost: amount, notes: title,
   }),
 });

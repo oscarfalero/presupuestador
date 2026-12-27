@@ -8,6 +8,7 @@ import { restoreBudgetItem } from "./budget-item-restore";
 import { managedBreakdownContract, ManagedBreakdownMismatch, managedBudgetContext, managedEdit, managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
 import { budgetRpcClient } from "./budget-service";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
+import { round2 } from "./calc";
 import { managedAgentFinalText, managedAgentOriginalsEvidence, managedAgentRevisionEvidence } from "./managed-agent-result";
 import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope";
 import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
@@ -374,9 +375,24 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
             material.price = 0;
             operation.priceStatus = "pending";
             unverifiedReferences = true;
+          } else if (hasOriginals && material.sourceUrl && material.marketPackLitres) {
+            const pack = material.marketPackLitres;
+            const litres = material.marketLitres;
+            const itemKind = material.sourceLabel.split(" · ")[1];
+            material.description = `${itemKind} (envase publicado de ${pack} L)`;
+            material.quantity = litres === undefined ? 0 : litres / pack;
+            if (litres === undefined) {
+              operation.priceStatus = "pending";
+              material.sourceLabel += " · Consumo pendiente; no se ha calculado un coste.";
+            } else if (litres !== pack) {
+              const estimate = material.price > 0 ? ` = ${round2(material.price * material.quantity)} EUR netos` : "";
+              material.sourceLabel += ` · Estimación proporcional por unidad de obra: ${litres} L ÷ ${pack} L${estimate}; no es un precio de venta.`;
+            }
           }
           if (hasOriginals && material.sourceUrl && material.price === 0) operation.priceStatus = "pending";
           delete material.marketReceipt;
+          delete material.marketPackLitres;
+          delete material.marketLitres;
         }
       }
       if (unverifiedReferences) {

@@ -290,14 +290,15 @@ describe("durable reconciliation", () => {
     const value = await originalSession([...disabledTools, marketPriceTool]).json();
     const waiting = () => Response.json({ ...value, required_actions: [{ type: "function_call", turn_id: "current",
       call_id: "price1", name: marketPriceTool.name, arguments: { products: [{ kind: "pintura interior" }] } }] });
-    const url = "https://shop.example.test/p/paint";
+    const url = "https://shop.example.test/p/paint-15l";
     provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "waiting" }] }))
       .mockResolvedValueOnce(waiting()).mockResolvedValueOnce(Response.json({ data: [{ type: "message", role: "user",
         content: [{ type: "input_text", text: JSON.stringify({ serverContract: { originalsTurnId: turn } }) }] }] }));
     if (write) provider.mockResolvedValueOnce(Response.json({ status: "completed", output: [
-      { type: "web_search_call", action: { sources: [{ url }] } },
+      { type: "web_search_call", status: "completed", action: { type: "open_page", url } },
       { type: "message", content: [{ type: "output_text", text: JSON.stringify({ references: [
-        { index: 0, sourceUrl: url, priceEUR: 10, netEUR: 10, unit: "L", basis: "net", note: "Precio neto publicado" },
+        { index: 0, sourceUrl: url, priceEUR: 30, netEUR: 30, unit: "envase de 15 L", packLitres: 15,
+          offerText: "Envase de 15 L — 30,00 €", basis: "net", note: "Precio neto publicado" },
       ] }) }] },
     ] }));
     provider.mockResolvedValueOnce(waiting()).mockResolvedValueOnce(new Response(null, { status: 202 }));
@@ -308,20 +309,22 @@ describe("durable reconciliation", () => {
     expect(events[0]).toMatchObject({ type: "agent.session.input.tool_result", success: true });
     const evidence = JSON.parse(events[0].output).references;
     if (!write) { expect(evidence).toEqual([]); return; }
-    expect(evidence).toMatchObject([{ sourceUrl: url, netEUR: 10 }]);
+    expect(evidence).toMatchObject([{ sourceUrl: url, netEUR: 30, marketPackLitres: 15 }]);
     finishFromProvider({ message: "Preparado.", edit: { kind: "create", operations: [
       { op: "add_chapter", id: "paint", title: "Pintura" },
       { op: "add_item", id: "walls", chapterId: "paint", title: "Pintar paredes", description: "", um: "m2", quantity: 12, price: null },
       { op: "set_item_breakdown", id: "walls", priceStatus: "calculated", breakdown: {
-        materials: [{ id: "paint", description: "Pintura", quantity: 0.2, price: 10, sourceLabel: evidence[0].sourceLabel,
-          sourceUrl: evidence[0].sourceUrl, marketReceipt: evidence[0].marketReceipt }], labor: { hours: 0, ratePerHour: 0 },
+        materials: [{ id: "paint", description: "Pintura", quantity: 100, price: 30, sourceLabel: evidence[0].sourceLabel,
+          sourceUrl: evidence[0].sourceUrl, marketReceipt: evidence[0].marketReceipt, marketPackLitres: 15, marketLitres: 4 }], labor: { hours: 0, ratePerHour: 0 },
         otherCost: 0, notes: "Solo suministro" } },
     ] } }, turn).mockResolvedValueOnce(Response.json(value));
     expect((await readManagedChat(scope, chat))?.[0].reply?.writeStatus).toBe("applied");
     const saved = rpc.mock.calls.find(([name]) => name === "finish_managed_original_edit")?.[1].p_document;
-    expect(saved.items[0].price).toBe(2);
-    expect(saved.items[0].breakdown.materials[0]).toMatchObject({ price: 10, sourceUrl: url });
-    expect(saved.items[0].breakdown.materials[0]).not.toHaveProperty("marketReceipt");
+    expect(saved.items[0].price).toBe(8);
+    const material = saved.items[0].breakdown.materials[0];
+    expect(material).toMatchObject({ price: 30, quantity: 4 / 15, sourceUrl: url });
+    expect(material.sourceLabel).toContain("4 L ÷ 15 L = 8 EUR netos; no es un precio de venta");
+    for (const key of ["marketReceipt", "marketPackLitres", "marketLitres"]) expect(material).not.toHaveProperty(key);
   });
 
   it("does not execute provider-requested tools from an originals chat", async () => {
