@@ -8,6 +8,7 @@ import { restoreBudgetItem } from "./budget-item-restore";
 import { managedBreakdownContract, ManagedBreakdownMismatch, managedBudgetContext, managedEdit, managedReply, prepareManagedBudget } from "./managed-chat-breakdown";
 import { budgetRpcClient } from "./budget-service";
 import { budgetIdSchema, InvalidBudgetMutation } from "./budget-service-domain";
+import { round2 } from "./calc";
 import { managedAgentFinalText, managedAgentOriginalsEvidence, managedAgentRevisionEvidence } from "./managed-agent-result";
 import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope";
 import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
@@ -15,6 +16,7 @@ import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, r
 import { managedNativeWebEnabled, nativeWebContract, nativeWebTool } from "./managed-native-web";
 import { managedOriginalsEnabled, originalsVersionedContract } from "./managed-originals-policy";
 import { managedBudgetIntent } from "./managed-budget-target";
+import { findPublicMarketPrices, isMarketReference, marketPriceContract, marketPriceEnabled, marketPriceTool } from "./managed-market-prices";
 import { createAuthedServerClient } from "./supabase-server";
 import type { BudgetScope } from "./sync-status";
 import type { managedChatFiles } from "./managed-chat-files";
@@ -34,9 +36,9 @@ const modelTurns = z.object({ data: z.array(z.object({ id: providerId, subagent_
   completed_at: z.number().nullish() })) });
 const retiredPriceTools = new Set(["look_up_public_material_price", "research_public_material_specs"]);
 const requiredAction = z.object({ type: z.literal("function_call"), turn_id: providerId, call_id: providerId,
-  name: z.literal(quoteContextTool.name), arguments: z.unknown() });
+  name: z.enum([quoteContextTool.name, marketPriceTool.name]), arguments: z.unknown() });
 const requiredActions = z.object({ required_actions: z.array(z.unknown()).nullish() });
-type WebMode = "native" | "retired" | "none";
+type WebMode = "native" | "market" | "retired" | "none";
 const pricingContract = (mode: WebMode) => mode === "native" ? nativeWebContract : undefined;
 const spanishReply = "Always write the user-facing reply and generated quote text, including questions, in Spanish regardless of the interface or request language. Preserve proper names, source titles and fixed JSON keys as written.";
 const messageInput = (request: string, { serverContract, ...context }: { serverContract: object; [key: string]: unknown }) => [{ role: "user", content: [
@@ -49,6 +51,7 @@ const navigationContract = 'When the current user asks to open, switch to or wor
 function managedTools(mode: WebMode, hasOriginals: boolean) {
   return { tools: [mode === "native" ? nativeWebTool : { type: "web_search", mode: "disabled" },
     ...(!hasOriginals && assistantQuoteContextEnabled() ? [quoteContextTool] : []),
+    ...(hasOriginals && mode === "market" ? [marketPriceTool] : []),
     { type: "programmatic_tool_calling", enabled: false }] };
 }
 const originalsPolicy = "versioned_edit_v1";
@@ -101,13 +104,17 @@ function webMode(value: unknown, hasOriginals: boolean): WebMode {
   const parsed = result.data;
   const tools = parsed.agent.tools ?? [];
   if (tools.some(({ type, name }) => type === "function" && name && retiredPriceTools.has(name))) return "retired";
+  const market = tools.filter(({ type, name }) => type === "function" && name === marketPriceTool.name).length;
+  if (market > 1 || (market && !hasOriginals)) return "retired";
   if (hasOriginals && (parsed.metadata?.originals_policy !== originalsPolicy || parsed.spend_control?.limit !== originalsSpendLimit || !parsed.agent.tools ||
       parsed.agent.multi_agent?.enabled !== false || parsed.environment?.type !== "openai_hosted" ||
       parsed.environment?.network?.access !== "disabled" || parsed.environment?.desktop?.enabled !== false ||
       !tools.some(({ type, mode }) => type === "web_search" && mode === "disabled") ||
       !tools.some(({ type, enabled }) => type === "programmatic_tool_calling" && enabled === false) ||
-      !tools.every(({ type, mode, enabled }) => (type === "web_search" && mode === "disabled") ||
-        (type === "programmatic_tool_calling" && enabled === false)))) return "retired";
+      !tools.every(({ type, mode, enabled, name }) => (type === "web_search" && mode === "disabled") ||
+        (type === "programmatic_tool_calling" && enabled === false) ||
+        (type === "function" && name === marketPriceTool.name)))) return "retired";
+  if (market) return "market";
   return tools.some(({ type, mode }) => type === "web_search" && mode !== "disabled") ? "native" : "none";
 }
 // Session tools are fixed at creation. Recheck current policy before sending data or accepting output.
@@ -116,7 +123,8 @@ async function sessionWebMode(sessionId: string, hasOriginals: boolean) {
 }
 const sessionAllowed = (scope: BudgetScope, mode: WebMode, hasOriginals: boolean) =>
   mode !== "retired" && (mode !== "native" || managedNativeWebEnabled(scope.accountId)) &&
-  (!hasOriginals || (mode === "none" && managedOriginalsEnabled(scope.accountId)));
+  (mode !== "market" || (hasOriginals && marketPriceEnabled(scope.accountId))) &&
+  (!hasOriginals || ((mode === "none" || mode === "market") && managedOriginalsEnabled(scope.accountId)));
 
 async function getThread(scope: BudgetScope, chatId: string) {
   const { data, error } = await budgetRpcClient().rpc("read_managed_agent_chat", { ...args(scope), p_chat_id: chatId });
@@ -204,7 +212,8 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     if (hasOriginals && !managedOriginalsEnabled(scope.accountId)) return retire();
     if (files.length && (!hasOriginals || sessionId)) return retire();
     const mode = sessionId ? await sessionWebMode(sessionId, hasOriginals) :
-      !hasOriginals && managedNativeWebEnabled(scope.accountId) ? "native" : "none";
+      hasOriginals && marketPriceEnabled(scope.accountId) ? "market" :
+        !hasOriginals && managedNativeWebEnabled(scope.accountId) ? "native" : "none";
     if (!sessionAllowed(scope, mode, hasOriginals)) {
       await retirePriceSession(scope, input.chatId, input.turnId);
       return "expired" as const;
@@ -235,7 +244,8 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
       input: messageInput(input.message, hasOriginals ? {
         serverContract: { originalsEvidence: originalsVersionedContract, originalsTurnId: input.turnId,
           allowedEdit: allowedEdit === "update" && !openBudget ? null : allowedEdit,
-          breakdownRules: managedBreakdownContract, editSchema: schema },
+          breakdownRules: managedBreakdownContract, completeQuote: completeQuoteContract,
+          ...(mode === "market" && allowedEdit ? { publicPricing: marketPriceContract } : {}), editSchema: schema },
         suppliedFiles: descriptors, ...(allowedEdit === "update" && openBudget ? { openBudget } : {}),
       } : {
         serverContract: { breakdownRules: managedBreakdownContract, editSchema: schema, publicPricing: pricingContract(mode), quoteContext: contextContract(), completeQuote: completeQuoteContract, navigation: intent.kind === "named" ? "The user explicitly selected the supplied budget. Apply the requested update directly; do not open it first or create a copy." : navigationContract },
@@ -320,7 +330,8 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
   if (!sessionAllowed(scope, mode, hasOriginals)) return retirePriceSession(scope, chatId, pending.id);
   if (!parsed) return fail(scope, chatId, pending.id, providerTurn, "incomplete");
   if (containsCodeArtifact(parsed)) return finish(scope, chatId, pending, providerTurn, managedScopeMessage(pending.locale));
-  const { message, edit } = parsed;
+  let { message } = parsed;
+  const { edit } = parsed;
   if (!edit) return finish(scope, chatId, pending, providerTurn, message);
   const intent = managedBudgetIntent(pending.message);
   const allowedEdit = originalEdit(intent, pending.budget_id);
@@ -351,9 +362,43 @@ async function completeBudget(scope: BudgetScope, chatId: string, pending: z.inf
     return;
   }
   try {
-    if (hasOriginals && (edit.kind === "create" || edit.kind === "update") && edit.operations.some((operation) =>
-      operation.op === "set_item_breakdown" && operation.breakdown.materials.some((material) => material.sourceUrl))) {
-      throw new InvalidBudgetMutation("Original-assisted edits cannot introduce source links");
+    if (edit.kind === "create" || edit.kind === "update") {
+      let unverifiedReferences = false;
+      const evidenceScope = `${scope.accountId}:${chatId}:${pending.id}`;
+      for (const operation of edit.operations) {
+        if (operation.op !== "set_item_breakdown") continue;
+        for (const material of operation.breakdown.materials) {
+          if (hasOriginals && material.sourceUrl && (mode !== "market" || !isMarketReference(evidenceScope, material))) {
+            // Preserve the work without attributing or charging for an unsupported reference.
+            delete material.sourceUrl;
+            material.sourceLabel = "Referencia web no verificada; confirmar precio.";
+            material.price = 0;
+            operation.priceStatus = "pending";
+            unverifiedReferences = true;
+          } else if (hasOriginals && material.sourceUrl && material.marketPackLitres) {
+            const pack = material.marketPackLitres;
+            const litres = material.marketLitres;
+            const itemKind = material.sourceLabel.split(" · ")[1];
+            material.description = `${itemKind} (envase publicado de ${pack} L)`;
+            material.quantity = litres === undefined ? 0 : litres / pack;
+            if (litres === undefined) {
+              operation.priceStatus = "pending";
+              material.sourceLabel += " · Consumo pendiente; no se ha calculado un coste.";
+            } else if (litres !== pack) {
+              const estimate = material.price > 0 ? ` = ${round2(material.price * material.quantity)} EUR netos` : "";
+              material.sourceLabel += ` · Estimación proporcional por unidad de obra: ${litres} L ÷ ${pack} L${estimate}; no es un precio de venta.`;
+            }
+          }
+          if (hasOriginals && material.sourceUrl && material.price === 0) operation.priceStatus = "pending";
+          delete material.marketReceipt;
+          delete material.marketPackLitres;
+          delete material.marketLitres;
+        }
+      }
+      if (unverifiedReferences) {
+        message = pending.locale === "es" ? "No pude verificar algunas referencias web. Dejé sus precios pendientes en el presupuesto." :
+          "I could not verify some web references. I left those prices pending in the budget.";
+      }
     }
     if (edit.kind === "create") {
       const { document } = prepareManagedBudget(edit, pending.id);
@@ -400,8 +445,8 @@ export async function readManagedChat(scope: BudgetScope, chatId: string, expect
       failure: failure_code ?? null, canRevise: !chat.hasOriginals && state === "pending" && Boolean(submitted_at), revising: Boolean(revision_of) })) ?? null;
 }
 
-async function handleRequiredTools(scope: BudgetScope, chatId: string, id: string, path: string, providerTurn: string, hasOriginals: boolean) {
-  if (hasOriginals) {
+async function handleRequiredTools(scope: BudgetScope, chatId: string, id: string, path: string, providerTurn: string, hasOriginals: boolean, mayResearch: boolean) {
+  if (hasOriginals && !marketPriceEnabled(scope.accountId)) {
     await retirePriceSession(scope, chatId, id);
     return "retired" as const;
   }
@@ -410,23 +455,35 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
   const snapshot = await session();
   const pending = readActions(snapshot);
   const retiredAction = z.object({ name: z.string().refine((name) => retiredPriceTools.has(name)), turn_id: z.literal(providerTurn) });
-  if (!sessionAllowed(scope, webMode(snapshot, false), false) || pending.some((action) => retiredAction.safeParse(action).success)) {
+  if (!sessionAllowed(scope, webMode(snapshot, hasOriginals), hasOriginals) || (hasOriginals && webMode(snapshot, true) !== "market") || pending.some((action) => retiredAction.safeParse(action).success)) {
     await retirePriceSession(scope, chatId, id);
     return "retired" as const;
   }
   const batch = z.array(requiredAction).max(12).safeParse(pending).data;
   if (!batch || batch.some((action) => action.turn_id !== providerTurn)) return "unsupported" as const;
   if (!batch.length) return "waiting" as const; // The summary can lag the turn state.
-  if (!assistantQuoteContextEnabled()) return "unsupported" as const;
+  const expectedTool = hasOriginals ? marketPriceTool.name : quoteContextTool.name;
+  if (batch.some(({ name }) => name !== expectedTool) || (!hasOriginals && !assistantQuoteContextEnabled())) return "unsupported" as const;
   if (new Set(batch.map((action) => action.call_id)).size !== batch.length) return "unsupported" as const;
   // Stable event order makes a retried batch identical even if the provider reorders the summary.
   batch.sort((a, b) => a.call_id < b.call_id ? -1 : 1);
   if (!await managedTurnMayDispatch(scope, chatId, id)) return "waiting" as const;
 
-  const results = await Promise.all(batch.map((action) => readQuoteContextForAgent(scope, action.arguments)));
+  if (hasOriginals) {
+    const evidence = await provider(`${path}/turns/${providerTurn}/items?limit=100&order=desc`);
+    if (!managedAgentOriginalsEvidence(await evidence.json(), id).received || !await managedTurnMayDispatch(scope, chatId, id)) {
+      return "waiting" as const;
+    }
+  }
+  const results = await Promise.all(batch.map((action) => hasOriginals
+    ? mayResearch
+      ? findPublicMarketPrices(scope.accountId, `${scope.accountId}:${chatId}:${id}`, action.call_id, action.arguments)
+      : { references: [], unavailable: true }
+    : readQuoteContextForAgent(scope, action.arguments)));
   const currentSnapshot = await session();
   const current = z.array(requiredAction).max(12).safeParse(readActions(currentSnapshot)).data;
-  if (!sessionAllowed(scope, webMode(currentSnapshot, false), false) || !assistantQuoteContextEnabled()) {
+  if (!sessionAllowed(scope, webMode(currentSnapshot, hasOriginals), hasOriginals) ||
+      (hasOriginals ? webMode(currentSnapshot, true) !== "market" : !assistantQuoteContextEnabled())) {
     await retirePriceSession(scope, chatId, id);
     return "retired" as const;
   }
@@ -466,7 +523,8 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
   const latest = list.data.find((item) => item.subagent_id == null);
   if (!latest || latest.id === pending.provider_previous_turn) return;
   if (latest.status === "waiting") {
-    const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id, hasOriginals);
+    const mayResearch = !pending.revision_of && Boolean(originalEdit(managedBudgetIntent(pending.message), pending.budget_id));
+    const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id, hasOriginals, mayResearch);
     if (result !== "unsupported") return;
   }
   if (pending.revision_token && pending.submitted_at) {
