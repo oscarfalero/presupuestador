@@ -19,6 +19,8 @@ Restaurar una partida crea una versión nueva sin cambiar el historial ni los de
 
 La carga está deshabilitada en producción. En desarrollo se limita a una cuenta ficticia autorizada, al primer mensaje de un chat nuevo y a una base local. Una prueba real envía los originales intactos a OpenAI; no uses documentos de clientes. Consulta la [política de datos y seguridad](managed-agent-safety.md).
 
+Para una prueba de bajo consumo, usa la [memoria ficticia de pintura](fixtures/memoria-pintura-qa.pdf) (una página) con una clave vigente de un proyecto de prueba y `BUDGET_ASSISTANT_REASONING_EFFORT=low`. Envía un solo turno: «Crea un presupuesto nuevo a partir de la memoria adjunta. Limítate a la partida de pintura documentada; deja pendientes el precio y el IVA». El resultado debe aparecer en el listado con **12 m²** de pintura, sin precio ni IVA confirmados. Registra el consumo que informa OpenAI y elimina la sesión de prueba al terminar. La app solicita un límite de 25 centavos de USD por sesión con adjuntos y no despacha el turno si OpenAI no confirma el límite.
+
 ## Volver a una versión del presupuesto
 
 En un presupuesto versionado, abre **Historial de versiones** en el editor. La lista muestra la versión actual y las anteriores con su fecha y origen. Elige la que quieres recuperar y pulsa **Restaurar**. Se recupera el presupuesto completo como una versión nueva; no se borra lo que estaba antes. Guarda o resuelve tus cambios locales primero. Si alguien guardó otra versión mientras consultabas el historial, actualízalo y vuelve a elegir.

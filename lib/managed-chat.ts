@@ -89,8 +89,10 @@ async function provider(path: string, opts: { body?: unknown; key?: string } = {
   return response;
 }
 
+const originalsSpendLimit = 25; // USD cents; only the disposable local QA flow.
 const sessionTools = z.object({ agent: z.object({ tools: z.array(z.object({ type: z.string(), mode: z.string().nullish(),
   name: z.string().nullish(), enabled: z.boolean().nullish() })).nullish(), multi_agent: z.object({ enabled: z.boolean() }).nullish() }),
+  spend_control: z.object({ limit: z.number().int().nullable() }).nullish(),
   environment: z.object({ type: z.string().optional(), network: z.object({ access: z.string() }).nullish(),
     desktop: z.object({ enabled: z.boolean() }).nullish() }).nullish(), metadata: z.record(z.string(), z.unknown()).nullish() });
 function webMode(value: unknown, hasOriginals: boolean): WebMode {
@@ -99,7 +101,7 @@ function webMode(value: unknown, hasOriginals: boolean): WebMode {
   const parsed = result.data;
   const tools = parsed.agent.tools ?? [];
   if (tools.some(({ type, name }) => type === "function" && name && retiredPriceTools.has(name))) return "retired";
-  if (hasOriginals && (parsed.metadata?.originals_policy !== originalsPolicy || !parsed.agent.tools ||
+  if (hasOriginals && (parsed.metadata?.originals_policy !== originalsPolicy || parsed.spend_control?.limit !== originalsSpendLimit || !parsed.agent.tools ||
       parsed.agent.multi_agent?.enabled !== false || parsed.environment?.type !== "openai_hosted" ||
       parsed.environment?.network?.access !== "disabled" || parsed.environment?.desktop?.enabled !== false ||
       !tools.some(({ type, mode }) => type === "web_search" && mode === "disabled") ||
@@ -165,7 +167,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     if (containsOriginals) return "invalid" as const;
     const replaced = existing?.turns.find((row) => row.id === input.replaceTurnId);
     if (intent.kind === "named" || intent.kind === "ambiguous" ||
-      (intent.kind === "current" && replaced && replaced.budget_id !== input.budgetId) ||
+      (replaced?.budget_id && replaced.budget_id !== input.budgetId) ||
       (intent.kind === "create" && replaced?.budget_id)) return "budget_target_required" as const;
     const { data, error } = await rpc.rpc("revise_managed_agent_turn", { ...args(scope), p_chat_id: input.chatId,
       p_old_turn: input.replaceTurnId, p_new_turn: input.turnId, p_message: input.message, p_locale: input.locale });
@@ -215,7 +217,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
         environment: { type: "openai_hosted", container_size: "small", network: { access: "disabled" },
           ...(hasOriginals ? { desktop: { enabled: false } } : {}),
           ...(files.length ? { files: files.map(({ path, type, data }) => ({ path, type, data })) } : {}) },
-        expires_after: { anchor: "last_active_at", minutes: 1440 }, spend_control: { limit: 150 }, metadata: { chat: input.chatId, admission: input.turnId, ...(hasOriginals ? { originals_policy: originalsPolicy } : {}) }, stream: false,
+        expires_after: { anchor: "last_active_at", minutes: 1440 }, spend_control: { limit: hasOriginals ? originalsSpendLimit : 150 }, metadata: { chat: input.chatId, admission: input.turnId, ...(hasOriginals ? { originals_policy: originalsPolicy } : {}) }, stream: false,
       } });
       const value = z.object({ id: providerId, environment: z.object({ id: providerId }) }).parse(await created.json());
       sessionId = value.id;

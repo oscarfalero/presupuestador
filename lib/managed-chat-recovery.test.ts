@@ -140,7 +140,8 @@ function enableOriginalsQa() {
 const syntheticFile = { name: "plano-ficticio.pdf", kind: "pdf" as const, type: "inline" as const, path: `/workspace/${turn}-1.pdf`, data: "JVBERg==" };
 const fileInput = { chatId: chat, turnId: turn, budgetId: "private-budget", locale: "es" as const, message: "Lee el plano" };
 const disabledTools = [{ type: "web_search", mode: "disabled" }, { type: "programmatic_tool_calling", enabled: false }];
-const originalSession = (tools: unknown[] = disabledTools) => Response.json({
+const originalSession = (tools: unknown[] = disabledTools, limit: number | null = 25) => Response.json({
+  spend_control: { limit },
   agent: { tools, multi_agent: { enabled: false } }, metadata: { originals_policy: "versioned_edit_v1" },
   environment: { type: "openai_hosted", network: { access: "disabled" }, desktop: { enabled: false } },
 });
@@ -161,6 +162,7 @@ it("sends synthetic originals in a fresh read-only session with neither web tool
     p_files: [{ name: syntheticFile.name, kind: syntheticFile.kind }] }));
   const creation = JSON.parse(provider.mock.calls[0][1].body);
   expect(creation.agent.tools).toEqual(disabledTools);
+  expect(creation.spend_control).toEqual({ limit: 25 });
   expect(creation.metadata.originals_policy).toBe("versioned_edit_v1");
   expect(creation.environment).toMatchObject({ network: { access: "disabled" }, files: [{ path: syntheticFile.path, type: syntheticFile.type, data: syntheticFile.data }] });
   const context = JSON.parse(JSON.parse(provider.mock.calls[2][1].body).events[0].input[0].content[0].text);
@@ -259,6 +261,14 @@ describe("durable reconciliation", () => {
     finishFromProvider({ message: "No entregar", edit: null }, turn)
       .mockResolvedValueOnce(originalSession([...disabledTools, { type: "function", name: "unexpected" }]));
     expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "session_expired", reply: null });
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+  });
+
+  it("refuses original-assisted output if OpenAI cannot enforce the session limit", async () => {
+    enableOriginalsQa();
+    mockTurn({}, true, undefined, true);
+    finishFromProvider({ message: "No entregar", edit: null }, turn).mockResolvedValueOnce(originalSession(disabledTools, null));
+    expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "session_expired" });
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
   });
 
