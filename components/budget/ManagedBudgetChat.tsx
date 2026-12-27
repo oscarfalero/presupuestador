@@ -67,12 +67,17 @@ const panelCopy = {
 };
 
 const attachmentsBetaCopy = {
-  es: { hint: "Beta de adjuntos: solo archivos ficticios o sin datos de clientes.", newChat: "Para adjuntar archivos, inicia un chat nuevo." },
-  en: { hint: "Attachment beta: use only fictitious files or files without client data.", newChat: "Start a new chat to attach files." },
+  es: { hint: "Usa solo archivos ficticios. Prueba «Actualiza este presupuesto con la memoria» o «Crea un presupuesto nuevo».", newChat: "Para adjuntar archivos, inicia un chat nuevo." },
+  en: { hint: "Use fictional files only. Try ‘Update this budget using the file’ or ‘Create a new budget’.", newChat: "Start a new chat to attach files." },
 };
 const attachmentsDisabledCopy = {
   es: "No se admiten adjuntos en este piloto. Quita el archivo para enviar solo el texto.",
   en: "This pilot does not accept attachments. Remove the file to send just the text.",
+};
+
+const targetCopy = {
+  es: "No pude identificar un único presupuesto. Abre el correcto en el listado o escribe su nombre exacto entre comillas.",
+  en: "I could not identify a single budget. Open it from the list or put its exact name in quotes.",
 };
 
 const scopeCopy = {
@@ -215,7 +220,7 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [threads, setThreads] = useState<Record<string, Turn[]>>({});
   const [sending, setSending] = useState<Partial<Record<string, Turn>>>({});
-  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope" | "attachments_disabled" | "attachments_new_chat">>>({});
+  const [notices, setNotices] = useState<Partial<Record<string, keyof typeof copy.es | "revision_conflict" | "outside_scope" | "attachments_disabled" | "attachments_new_chat" | "budget_target_required">>>({});
   const [offlineChats, setOfflineChats] = useState<ReadonlySet<string>>(() => new Set());
   const [checks, setChecks] = useState<Record<string, { id: string; needed: boolean; lookUntil?: number }>>({});
   const draft = drafts[selected] ?? blank;
@@ -369,7 +374,7 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
         if (controller.signal.aborted) return;
         if (accessLost(response, status)) { revokeAccess(); return; }
         if (status === "attachments_disabled") setAttachmentsEnabled(false);
-        const issue = status === "attachments_disabled" || status === "attachments_new_chat" ? status : status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
+        const issue = status === "attachments_disabled" || status === "attachments_new_chat" || status === "budget_target_required" ? status : status === "outside_scope" ? "outside_scope" : status === "revision_conflict" ? "revision_conflict" : status === "expired" ? "expired" : status === "too_large" ? "size" : status === "unsupported" ? "type" :
           status === "limited" || status === "busy" ? "limit" : "error";
         setNotices((value) => ({ ...value, [chat]: issue }));
         restoredDraft = true;
@@ -510,7 +515,7 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
       <div className={styles.footer}>
         <form onSubmit={(event) => void send(event)} className={styles.composer}>
           <div className={styles.composerDetails}>
-            {(notice || offline) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
+            {(notice || offline) && <p id={`${id}-notice`} role="alert" className={`${styles.error} mb-2`}>{notice === "attachments_disabled" ? attachmentsDisabledCopy[locale] : notice === "attachments_new_chat" ? attachmentsBetaCopy[locale].newChat : notice === "budget_target_required" ? targetCopy[locale] : notice === "outside_scope" ? scopeCopy[locale] : notice === "revision_conflict" ? revisionConflictCopy[locale] : notice ? t[notice] : t.connection}</p>}
             {canAttach && attachmentsNewChatOnly && <p id={`${id}-attachments-hint`} className={`${styles.muted} mb-2 text-xs`}>{attachmentsBetaCopy[locale].hint}</p>}
             {draft.files.length > 0 && <ul className="mb-2 flex flex-wrap gap-1" aria-label={t.upload}>{draft.files.map((file, index) => <li key={`${file.name}:${index}`} className="min-w-0 max-w-full">
               <button type="button" aria-label={`${t.remove} ${file.name}`} onClick={() => updateDraft({ files: draft.files.filter((_, n) => n !== index) })}

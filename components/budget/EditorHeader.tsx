@@ -10,6 +10,7 @@ import { useLocale, useStrings } from "@/lib/locale";
 import { InlineText } from "./inline-fields";
 import { AccountMenu } from "./AccountMenu";
 import { SyncBadge } from "./SyncBadge";
+import { BudgetHistory } from "./BudgetHistory";
 import styles from "./BudgetEditor.module.css";
 
 type ExportKind = "excel" | "pdf";
@@ -100,6 +101,7 @@ export function EditorHeader({ budget, unpriced, exporting, exportError, onExpor
         </div>
         <div className={styles.headerActions}>
           {budget.updatedAt ? <span className={styles.edited}>{t["meta.lastModified"]}: {formatDateTime(budget.updatedAt, locale)}</span> : null}
+          <BudgetHistory id={budget.id} />
           <div
             className={styles.export}
             ref={exportRegion}

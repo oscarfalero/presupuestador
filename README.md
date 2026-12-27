@@ -13,7 +13,7 @@ A simple localhost web app to create beautiful, well-structured budgets:
 - Per-item **internal price breakdown** (materials + source links, labor hours × rate, other costs, notes). **Editor-only: never shown to the client or included in client exports.**
 - Client **Excel and PDF export** (chapters, numbering, subtotals, VAT, total — no breakdown).
 
-The [managed assistant pilot](docs/assistant-pilot.md) adds an optional floating chat for direct budget edits. Access, attachments and public-price research have separate gates.
+The [managed assistant pilot](docs/assistant-pilot.md) adds an optional floating chat for direct budget edits. Access and native price research have separate gates. Original uploads are development-only and read-only; see the [security and data policy](docs/managed-agent-safety.md).
 
 ## Tech stack
 
@@ -87,5 +87,5 @@ lib/clientExport.ts                      -> client-safe export projection
 
 - v0.1 editor: inline editing, chapters/items CRUD, dnd-kit reorder, breakdown panel
 - v0.2 polish: budgets list, duplicate, Excel/PDF design parity, validation
-- AI: [managed chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits and item recovery. Original uploads and web research are separately gated; see the [operations runbook](docs/supabase-operations.md).
+- AI: [managed chat pilot](docs/assistant-pilot.md) for direct, versioned budget edits. Use **Version history** in the editor to restore a complete earlier budget as a new version. See the [operations runbook](docs/supabase-operations.md) for admission and offline safety checks.
 - v2 accounts: users, onboarding/setup, favourite suppliers

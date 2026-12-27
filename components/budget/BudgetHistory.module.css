@@ -1,0 +1,56 @@
+.dialog {
+  width: min(36rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(14px, 4vw, 24px);
+  overflow: auto;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  box-shadow: 0 16px 48px #0003;
+}
+
+.dialog:modal { overscroll-behavior: contain; }
+.dialog::backdrop { background: #0007; overflow: hidden; overscroll-behavior: contain; }
+
+.heading, .actions, .versions li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.heading, .versions li { justify-content: space-between; }
+.heading h1 { font: 700 22px/1.25 var(--display); }
+.dialog button { min-block-size: 36px; }
+.dialog button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
+.status p, .dialog > p { margin-block: 12px; }
+.error { color: var(--error); }
+
+.confirm {
+  margin-block: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel-low);
+}
+.confirm h2 { font-weight: 700; }
+.confirm p { margin-block: 4px 12px; }
+
+.versions { margin-block: 12px; padding: 0; border-block-end: 1px solid var(--line); }
+.versions li { border-block-start: 1px solid var(--line); padding-block: 10px; }
+.versions strong { font-variant-numeric: tabular-nums; }
+.current {
+  margin-inline-start: 8px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--success-bg);
+  color: var(--success-ink);
+  font-size: 12px;
+}
+.meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 13px; }
+
+@media (max-width: 740px) {
+  .dialog button { min-block-size: 44px; }
+}

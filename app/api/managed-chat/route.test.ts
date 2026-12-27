@@ -67,35 +67,36 @@ describe("managed chat route", () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ status: "attachments_disabled" });
     expect(chat.start).not.toHaveBeenCalled();
+    vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("MANAGED_CHAT_ORIGINALS", "1");
-    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: true });
+    vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "0");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321");
+    vi.stubEnv("MANAGED_ORIGINALS_QA_ACCOUNT", headers["X-Budget-Account"]);
+    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: true, attachmentsNewChatOnly: true });
+    const anotherAccount = { ...headers, "X-Budget-Account": "f0000000-0000-4000-8000-000000000087" };
+    expect(await (await GET(new Request(url, { headers: anotherAccount }))).json()).toEqual({ chats: [], attachments: false });
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://db.example.test");
+    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: false });
   });
 
-  it("advertises hosted originals only for the explicitly opted-in native account and denies other accounts server-side", async () => {
+  it.each(["production", "preview"])("blocks hosted uploads (%s) even with stale beta and native flags", async (host) => {
     vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("VERCEL_ENV", "production");
-    vi.stubEnv("MANAGED_CHAT_ORIGINALS", "0");
+    vi.stubEnv("VERCEL_ENV", host);
+    vi.stubEnv("MANAGED_CHAT_ORIGINALS", "1");
     vi.stubEnv("MANAGED_NATIVE_WEB_SEARCH", "1");
-    const second = { ...headers, "X-Budget-Account": "f0000000-0000-4000-8000-000000000087" };
-    const pilotAccounts = `${headers["X-Budget-Account"]}, ${second["X-Budget-Account"]}`;
-    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", pilotAccounts);
-    vi.stubEnv("MANAGED_ORIGINALS_BETA_ACCOUNTS", pilotAccounts);
+    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", headers["X-Budget-Account"]);
+    vi.stubEnv("MANAGED_ORIGINALS_BETA_ACCOUNTS", headers["X-Budget-Account"]);
+    vi.stubEnv("MANAGED_ORIGINALS_QA_ACCOUNT", headers["X-Budget-Account"]);
     chat.list.mockResolvedValue([]);
-    for (const admitted of [headers, second]) {
-      expect(await (await GET(new Request(url, { headers: admitted }))).json()).toEqual({ chats: [], attachments: true, attachmentsNewChatOnly: true });
-    }
-    const other = { ...headers, "X-Budget-Account": "e0000000-0000-4000-8000-000000000087" };
-    expect(await (await GET(new Request(url, { headers: other }))).json()).toEqual({ chats: [], attachments: false });
+    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: false });
     const body = new FormData();
     body.set("chatId", chatId);
     body.set("turnId", jobId);
     body.set("message", "Revisa este presupuesto");
     body.set("locale", "es");
     body.set("files", new File(["fixture"], "fixture.pdf", { type: "application/pdf" }));
-    expect(await (await POST(new Request(url, { method: "POST", headers: { ...other, Origin: origin }, body }))).json()).toEqual({ status: "attachments_disabled" });
+    expect(await (await POST(new Request(url, { method: "POST", headers: { ...headers, Origin: origin }, body }))).json()).toEqual({ status: "attachments_disabled" });
     expect(chat.start).not.toHaveBeenCalled();
-    vi.stubEnv("MANAGED_NATIVE_WEB_ACCOUNTS", other["X-Budget-Account"]);
-    expect(await (await GET(new Request(url, { headers }))).json()).toEqual({ chats: [], attachments: false });
   });
 
   it("rejects explicit programming requests before validating originals or starting a turn", async () => {
