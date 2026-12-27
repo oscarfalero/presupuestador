@@ -13,7 +13,7 @@ import { containsCodeArtifact, managedScopeMessage } from "./managed-chat-scope"
 import { assistantAdmissionOpen, managedTurnMayDispatch, requestManagedCleanup } from "./assistant-operations";
 import { assistantQuoteContextEnabled, quoteContextContract, quoteContextTool, readQuoteContextForAgent } from "./assistant-quote-context";
 import { managedNativeWebEnabled, nativeWebContract, nativeWebTool } from "./managed-native-web";
-import { managedOriginalsQaEnabled, originalsVersionedContract } from "./managed-originals-policy";
+import { managedOriginalsEnabled, originalsVersionedContract } from "./managed-originals-policy";
 import { managedBudgetIntent } from "./managed-budget-target";
 import { createAuthedServerClient } from "./supabase-server";
 import type { BudgetScope } from "./sync-status";
@@ -89,7 +89,7 @@ async function provider(path: string, opts: { body?: unknown; key?: string } = {
   return response;
 }
 
-const originalsSpendLimit = 25; // USD cents; only the disposable local QA flow.
+const originalsSpendLimit = 25; // Existing USD-cent limit for original-bearing sessions.
 const sessionTools = z.object({ agent: z.object({ tools: z.array(z.object({ type: z.string(), mode: z.string().nullish(),
   name: z.string().nullish(), enabled: z.boolean().nullish() })).nullish(), multi_agent: z.object({ enabled: z.boolean() }).nullish() }),
   spend_control: z.object({ limit: z.number().int().nullable() }).nullish(),
@@ -116,7 +116,7 @@ async function sessionWebMode(sessionId: string, hasOriginals: boolean) {
 }
 const sessionAllowed = (scope: BudgetScope, mode: WebMode, hasOriginals: boolean) =>
   mode !== "retired" && (mode !== "native" || managedNativeWebEnabled(scope.accountId)) &&
-  (!hasOriginals || (mode === "none" && managedOriginalsQaEnabled(scope.accountId)));
+  (!hasOriginals || (mode === "none" && managedOriginalsEnabled(scope.accountId)));
 
 async function getThread(scope: BudgetScope, chatId: string) {
   const { data, error } = await budgetRpcClient().rpc("read_managed_agent_chat", { ...args(scope), p_chat_id: chatId });
@@ -156,11 +156,11 @@ async function acknowledgeSubmission(scope: BudgetScope, chatId: string, id: str
 
 export async function startManagedChat(scope: BudgetScope, input: Input, files: Files) {
   if (!await assistantAdmissionOpen()) return "unavailable" as const;
-  if (files.length && !managedOriginalsQaEnabled(scope.accountId)) return "forbidden" as const;
+  if (files.length && !managedOriginalsEnabled(scope.accountId)) return "forbidden" as const;
   const existing = await getThread(scope, input.chatId);
   if (files.length && existing) return "attachments_new_chat" as const;
   const containsOriginals = files.length > 0 || existing?.hasOriginals === true;
-  if (containsOriginals && !managedOriginalsQaEnabled(scope.accountId)) return "forbidden" as const;
+  if (containsOriginals && !managedOriginalsEnabled(scope.accountId)) return "forbidden" as const;
   const intent = managedBudgetIntent(input.message);
   const rpc = budgetRpcClient();
   if (input.replaceTurnId) {
@@ -201,7 +201,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
   };
   try {
     if (!await mayDispatch()) return retire();
-    if (hasOriginals && !managedOriginalsQaEnabled(scope.accountId)) return retire();
+    if (hasOriginals && !managedOriginalsEnabled(scope.accountId)) return retire();
     if (files.length && (!hasOriginals || sessionId)) return retire();
     const mode = sessionId ? await sessionWebMode(sessionId, hasOriginals) :
       !hasOriginals && managedNativeWebEnabled(scope.accountId) ? "native" : "none";
@@ -447,7 +447,7 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
 }
 
 async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null, hasOriginals: boolean) {
-  if ((hasOriginals && !managedOriginalsQaEnabled(scope.accountId)) || !await managedTurnMayDispatch(scope, chatId, pending.id)) {
+  if ((hasOriginals && !managedOriginalsEnabled(scope.accountId)) || !await managedTurnMayDispatch(scope, chatId, pending.id)) {
     await requestManagedCleanup(scope, chatId, pending.id);
     return fail(scope, chatId, pending.id, null, "cancelled");
   }

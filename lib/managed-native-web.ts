@@ -1,10 +1,12 @@
 import "server-only";
 import { accountIsListed } from "./assistant-admission";
+import { managedOriginalsPilotEnabled } from "./managed-originals-policy";
 
 // Model-generated queries are not structurally isolated from private context.
 // Production native search is opt-in per admitted assistant account.
 export function managedNativeWebEnabled(accountId: string) {
-  if (process.env.MANAGED_NATIVE_WEB_SEARCH !== "1") return false;
+  // Original-derived budget fields can be reopened in a text-only conversation.
+  if (process.env.MANAGED_NATIVE_WEB_SEARCH !== "1" || managedOriginalsPilotEnabled(accountId)) return false;
   if (process.env.NODE_ENV !== "production") return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
   return process.env.VERCEL_ENV === "production" && process.env.MANAGED_CHAT_ORIGINALS === "0" &&
     accountIsListed(accountId, process.env.MANAGED_NATIVE_WEB_ACCOUNTS ?? process.env.MANAGED_NATIVE_WEB_ACCOUNT);

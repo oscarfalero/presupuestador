@@ -18,6 +18,7 @@ beforeEach(() => {
   chat.enabled.mockReturnValue(true);
   chat.access.mockResolvedValue(true);
   vi.stubEnv("MANAGED_CHAT_ORIGINALS", undefined);
+  vi.stubEnv("MANAGED_ORIGINALS_PILOT_ACCOUNTS", undefined);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -97,6 +98,17 @@ describe("managed chat route", () => {
     body.set("files", new File(["fixture"], "fixture.pdf", { type: "application/pdf" }));
     expect(await (await POST(new Request(url, { method: "POST", headers: { ...headers, Origin: origin }, body }))).json()).toEqual({ status: "attachments_disabled" });
     expect(chat.start).not.toHaveBeenCalled();
+  });
+
+  it.each(["production", "preview"])("admits only named, invited accounts in Vercel %s", async (host) => {
+    const second = "f0000000-0000-4000-8000-000000000087";
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", host);
+    vi.stubEnv("BUDGET_ASSISTANT_ACCOUNTS", `${headers["X-Budget-Account"]},${second}`);
+    vi.stubEnv("MANAGED_ORIGINALS_PILOT_ACCOUNTS", headers["X-Budget-Account"]);
+    chat.list.mockResolvedValue([]);
+    expect((await (await GET(new Request(url, { headers }))).json()).attachments).toBe(host === "production");
+    expect((await (await GET(new Request(url, { headers: { ...headers, "X-Budget-Account": second } }))).json()).attachments).toBe(false);
   });
 
   it("rejects explicit programming requests before validating originals or starting a turn", async () => {

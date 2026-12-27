@@ -1,6 +1,6 @@
 # Stop, clean up, and restore the managed assistant (#88)
 
-This procedure is for an operator on a verified target. Rehearse on the isolated stack with fictitious accounts and documents. Hosted original uploads are disabled. See the [security and data policy](managed-agent-safety.md) for residual risks and approval conditions.
+This procedure is for an operator on a verified target. Rehearse on the isolated stack with fictitious accounts and documents. Hosted original uploads are restricted to the explicit pilot allowlist. See the [security and data policy](managed-agent-safety.md) for residual risks and approval conditions.
 
 ## Emergency stop
 
@@ -11,7 +11,7 @@ This procedure is for an operator on a verified target. Rehearse on the isolated
 
 ## First production pilot (text only)
 
-Leave `MANAGED_CHAT_ORIGINALS` unset, so the managed admission route refuses uploads server-side and the chat does not offer a file picker. Set `BUDGET_ASSISTANT_ACCOUNTS` to the operator's versioned **account ID**, not a user ID, and keep the customer account out of that list. Use synthetic content only, including any budget already open when sending a message. Keep the database pause on until recovery and cleanup have been verified on a hosted scheduler and the OpenAI project key, spend controls and email alerts are configured. Do not reuse the development key by default. Allowing users to sign in by invitation is separate from admitting them to the agent.
+For text-only accounts, omit them from `MANAGED_ORIGINALS_PILOT_ACCOUNTS`; the server refuses uploads and the chat does not offer a file picker. Set `BUDGET_ASSISTANT_ACCOUNTS` to the operator's versioned **account ID**, not a user ID, and keep the customer account out of that list. Use synthetic content only, including any budget already open when sending a message. Keep the database pause on until recovery and cleanup have been verified on a hosted scheduler and the OpenAI project key, spend controls and email alerts are configured. Do not reuse the development key by default. Allowing users to sign in by invitation is separate from admitting them to the agent.
 
 Production uses the [managed assistant maintenance workflow](../.github/workflows/managed-assistant-maintenance.yml), scheduled every five minutes and manually runnable from `main`. Configure the same dedicated 32-byte hexadecimal `MANAGED_CHAT_RECOVERY_SECRET` in Vercel Production and GitHub Actions secrets. No Supabase or OpenAI key belongs in the workflow. Scheduled runs can be delayed; the open chat still polls directly. Verify both jobs manually and supervise scheduled run failures. Keep the workflow enabled and check its latest successful run before resuming the pilot. Do not use a database HTTP queue for the bearer secret unless you have verified its actual secret-reader permissions.
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AttachmentInputError } from "../../../lib/attachment-file";
 import { managedChatFiles, managedMaxTotalBytes } from "../../../lib/managed-chat-files";
 import { listManagedChats, managedChatAccess, managedChatEnabled, managedInput, readManagedChat, startManagedChat } from "../../../lib/managed-chat";
-import { managedOriginalsQaEnabled } from "../../../lib/managed-originals-policy";
+import { managedOriginalsEnabled } from "../../../lib/managed-originals-policy";
 import { isExplicitCodeRequest } from "../../../lib/managed-chat-scope";
 import { isSameOrigin } from "../../../lib/web-request";
 
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     // A cached client may still ask for deltas. Never proxy unvalidated provider text.
     if (query.has("stream")) return json({ status: "stream_unavailable" }, 410);
     if (chat === null) {
-      const attachments = managedOriginalsQaEnabled(scope.accountId);
+      const attachments = managedOriginalsEnabled(scope.accountId);
       return json({ chats: await listManagedChats(scope), attachments, ...(attachments ? { attachmentsNewChatOnly: true } : {}) });
     }
     if (!uuid.safeParse(chat).success) return json({ status: "invalid" }, 400);
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     const attachments = form.getAll("files");
     if (!parsed.success || (parsed.data.replaceTurnId && attachments.length) || attachments.some((file) => typeof file === "string")) return json({ status: "invalid" }, 400);
     if (isExplicitCodeRequest(parsed.data.message)) return json({ status: "outside_scope" }, 422);
-    if (attachments.length && !managedOriginalsQaEnabled(scope.accountId)) return json({ status: "attachments_disabled" }, 403);
+    if (attachments.length && !managedOriginalsEnabled(scope.accountId)) return json({ status: "attachments_disabled" }, 403);
     const files = await managedChatFiles(attachments as File[], parsed.data.turnId);
     const status = await startManagedChat(scope, parsed.data, files);
     if ((status === "started" || status === "pending") && (process.env.MANAGED_CHAT_RECOVERY_SECRET?.trim().length ?? 0) < 32) {
