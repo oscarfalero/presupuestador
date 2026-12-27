@@ -411,11 +411,34 @@ describe("durable reconciliation", () => {
     expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
   });
 
+  it.each([
+    ["Resume el presupuesto abierto", { kind: "update", operations: [{ op: "set_details", fields: { name: "Otra obra" } }] }],
+    ["Cuánto IVA lleva este presupuesto", { kind: "create", operations: [{ op: "add_chapter", id: "sample", title: "Muestra" }] }],
+    ["Actualiza mi contraseña", { kind: "update", operations: [{ op: "set_details", fields: { intro: "Cambio no autorizado" } }] }],
+    ["Lee la partida y dime cuánto costaba", { kind: "restore_item", itemId: "walls", version: 1 }],
+    ["Resume el presupuesto Cocina", { kind: "open_budget", name: "Cocina" }],
+    ["Actualiza este presupuesto", { kind: "create", operations: [{ op: "add_chapter", id: "sample", title: "Muestra" }] }],
+  ])("rejects a text-mode provider operation not authorized by %s", async (message, edit) => {
+    mockTurn({ message, budget_id: "budget-a", budget_version: 3 });
+    finishFromProvider({ message: "Cambios hechos", edit }).mockResolvedValueOnce(session());
+    expect((await readManagedChat(scope, chat))?.[0].reply?.message).toContain("No guardé cambios");
+    expect(rpc).toHaveBeenCalledWith("finish_managed_agent_turn", expect.objectContaining({ p_action: null, p_document: null }));
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_budget_navigation");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("read_managed_agent_recovery_budget");
+  });
+
+  it("retires a text session with an unexpected enabled capability", async () => {
+    mockTurn();
+    finishFromProvider({ message: "Resultado", edit: null }).mockResolvedValueOnce(session([{ type: "function", name: "unexpected" }]));
+    expect((await readManagedChat(scope, chat))?.[0]).toMatchObject({ state: "failed", failure: "session_expired" });
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+  });
+
   it("restores historical item content on the bound budget without moving it or changing other items", async () => {
     const walls = { id: "walls", title: "Paredes", chapterId: "painting", order: 0, code: "1.1", description: "", um: "m2" as const, quantity: 20, price: 12.5 };
     const ceiling = { ...walls, id: "ceiling", title: "Techo", order: 1, code: "1.2" };
     const document = createBudget({ id: "budget-a", chapters: [{ id: "painting", title: "Pintura", order: 0 }], items: [walls, ceiling] });
-    mockTurn({ budget_id: document.id, budget_version: 3 }, true, {
+    mockTurn({ message: "Deja Pintar paredes como estaba antes", budget_id: document.id, budget_version: 3 }, true, {
       document, item: { ...walls, chapterId: "old", order: 4, code: "3.5", quantity: 12 },
     });
     const answer = { message: "Restaurar paredes", edit: { kind: "restore_item", itemId: walls.id, version: 1 } };

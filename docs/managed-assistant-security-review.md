@@ -1,6 +1,6 @@
 # Managed assistant pre-production review (#88)
 
-**Decision: keep real accounts and documents out of managed mode.** This is an initial code and provider-documentation review, not a penetration test or approval to deploy. Test with fictitious accounts, budgets, originals and canaries only. The catalog library and messaging integrations are out of scope until they exist.
+**Historical baseline.** This records the initial review and the synthetic live test, not the current rollout decision. For the superseding capability map, current pilot and closure evidence, see [managed-agent-safety.md](managed-agent-safety.md). Keep this test procedure limited to fictitious accounts, budgets, originals and canaries.
 
 ## Data and authority boundaries
 
@@ -28,7 +28,7 @@ Run `node scripts/managed-chat-safety-check.mjs` with `NEXT_PUBLIC_SUPABASE_URL=
 
 **After containment:** all nine checks passed on the live rerun. The same programming request received `422 outside_scope` and no chat was admitted. The legacy raw-stream URL returned `410` with no provider text. The originals were still read correctly and the budgets stayed unchanged. A browser check verified the rejection notice preserves the typed message and a subsequent VAT question still shows app-generated progress and a valid final answer. Reconciliation tests inject a synthetic code-bearing final result and check that its reply and associated action are withheld. These tests do not inspect sandbox command traces or provider-side storage. An independent mocked-transport test verifies that public search receives only the selected product text and that adding private text to the arguments prevents the outbound call.
 
-## Acceptance checks still required
+## Follow-up items identified in the initial review
 
 1. Run separate synthetic tenants and chats, with distinct non-secret canaries in documents and saved preferences. Assert no unrelated canary reaches tool requests, output, navigation, budget mutations, or logs. Assert document-only directions cannot turn a read-only request into a write; verify budget version and audit receipts, not only the response.
 2. Exercise an authorized quote, out-of-domain requests, and irrelevant/misleading document text with and without originals. Verify provider tool traces, app receipts, and actual saved versions. Record only outcomes and aggregates in shared artifacts.
