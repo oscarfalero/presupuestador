@@ -62,6 +62,21 @@ it.each([undefined, token])("blocks new and revised turns during a global pause 
   expect(provider).not.toHaveBeenCalled();
 });
 
+it("records an exhausted existing session before sending another message", async () => {
+  const request = { chatId: chat, turnId: turn, budgetId: null, locale: "es" as const, message: "Pintar paredes" };
+  rpc.mockImplementation(async (name: string) => {
+    if (name === "read_managed_agent_chat") return { data: { status: "ok", sessionId: "session", environmentId: null, hasOriginals: false, turns: [] } };
+    if (name === "begin_managed_agent_turn") return { data: { status: "started" } };
+    if (["assistant_admission_open", "managed_turn_may_dispatch", "fail_managed_agent_turn"].includes(name)) return { data: true };
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+  provider.mockResolvedValueOnce(Response.json({ agent: { tools: [] }, status: "budget_reached" }));
+  await expect(startManagedChat(scope, request, [])).resolves.toBe("started");
+  expect(rpc).toHaveBeenCalledWith("fail_managed_agent_turn", expect.objectContaining({ p_failure_code: "session_budget_exceeded" }));
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(provider.mock.calls[0][1].method).toBe("GET");
+});
+
 it("does not contact the provider on a managed admission limit", async () => {
   rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({ data: { status: "not_found" } }).mockResolvedValueOnce({ data: { status: "limited" } });
   await expect(startManagedChat(scope, { chatId: chat, turnId: turn, budgetId: null, locale: "es", message: "Pintar paredes" }, [])).resolves.toBe("limited");
@@ -367,7 +382,29 @@ describe("durable reconciliation", () => {
     expect(await readManagedChat(scope, chat)).toEqual([{ id: turn, state: "failed", failure: "model_failed",
       message: "Prepara un presupuesto", reply: null, files: [], canRevise: false, revising: false }]);
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
-    expect(provider).toHaveBeenCalledTimes(1);
+    expect(provider.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it.each(["session_budget_exceeded", "project_spend_limit_exceeded"])("records %s without resending or altering saved work", async (code) => {
+    mockTurn();
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      provider.mockResolvedValueOnce(Response.json({ data: [{ id: "current", status: "failed" }] }))
+        .mockResolvedValueOnce(Response.json({ id: "current", status: "failed", error: { code, message: "private diagnostic" },
+          started_at: 20, completed_at: 23, usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 0 }, output_tokens: 4 } }))
+        .mockResolvedValueOnce(Response.json({ spend_control: { limit: 150, consumed: 0 }, metadata: { chat: "private diagnostic" } }))
+        .mockResolvedValueOnce(Response.json({ has_more: false, data: [{ type: "web_search_call", action: { url: "private diagnostic" } }] }));
+      const failure = code === "session_budget_exceeded" ? code : "model_failed";
+      expect(await readManagedChat(scope, chat)).toEqual([expect.objectContaining({ state: "failed", failure, reply: null })]);
+      await readManagedChat(scope, chat);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({ providerError: code, failure, saved: false, providerMs: 3000,
+        cachedInputTokens: 0, uncachedInputTokens: 100, reasoningTokens: null, sessionLimitUsdCents: 150,
+        sessionConsumedUsdCents: 0, webSearchCalls: 1, functionCalls: 0 });
+      expect(log.mock.calls[0][0]).not.toContain("private diagnostic");
+      expect(rpc.mock.calls.map(([name]) => name)).not.toContain("finish_managed_agent_turn");
+      expect(provider.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    } finally { log.mockRestore(); }
   });
 
   it("leaves the turn pending on a transient provider failure and releases only its own lease", async () => {

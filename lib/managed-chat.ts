@@ -21,11 +21,13 @@ import { createAuthedServerClient } from "./supabase-server";
 import type { BudgetScope } from "./sync-status";
 import type { managedChatFiles } from "./managed-chat-files";
 
+import { logManagedTerminal, managedProviderError, managedSessionBudgetReached, type ManagedObservation } from "./managed-turn-diagnostics";
+
 const providerId = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const turnId = z.uuid();
 const reply = z.object({ message: z.string(), budgetId: budgetIdSchema.optional(), openBudgetId: budgetIdSchema.optional(), version: z.number().int().positive().optional(),
   writeStatus: z.enum(["applied", "conflict", "rejected"]).optional() });
-const failure = z.enum(["dispatch_failed", "model_failed", "cancelled", "incomplete", "action_required", "session_expired", "timed_out", "budget_changed"]);
+const failure = z.enum(["dispatch_failed", "model_failed", "session_budget_exceeded", "cancelled", "incomplete", "action_required", "session_expired", "timed_out", "budget_changed"]);
 export type ManagedTurnFailure = z.infer<typeof failure>;
 const turn = z.object({ id: turnId, message: z.string(), files: z.array(z.object({ name: z.string() })), locale: z.enum(["en", "es"]),
   state: z.enum(["pending", "completed", "failed", "superseded"]), failure_code: failure.nullish(), reply: reply.nullable(), created_at: z.iso.datetime({ offset: true }),
@@ -33,7 +35,7 @@ const turn = z.object({ id: turnId, message: z.string(), files: z.array(z.object
   budget_id: budgetIdSchema.nullable(), budget_version: z.number().int().positive().nullable(), provider_previous_turn: providerId.nullable() });
 const thread = z.object({ status: z.literal("ok"), sessionId: providerId.nullable(), environmentId: providerId.nullable(), hasOriginals: z.boolean(), turns: z.array(turn) });
 const modelTurns = z.object({ data: z.array(z.object({ id: providerId, subagent_id: z.string().nullish(), status: z.string(),
-  completed_at: z.number().nullish() })) });
+  completed_at: z.number().nullish(), error: z.unknown().optional(), usage: z.unknown().optional(), started_at: z.unknown().optional() })) });
 const retiredPriceTools = new Set(["look_up_public_material_price", "research_public_material_specs"]);
 const requiredAction = z.object({ type: z.literal("function_call"), turn_id: providerId, call_id: providerId,
   name: z.enum([quoteContextTool.name, marketPriceTool.name]), arguments: z.unknown() });
@@ -81,17 +83,24 @@ export async function managedChatAccess(scope: BudgetScope) {
   return Boolean(data?.versioned_budgets_enabled && process.env.OPENAI_API_KEY?.trim() && process.env.BUDGET_ASSISTANT_MODEL?.trim());
 }
 
-class ManagedHttpError extends Error { constructor(readonly status: number) { super(`Managed Agents HTTP ${status}`); } }
-async function provider(path: string, opts: { body?: unknown; key?: string } = {}) {
+class ManagedHttpError extends Error { constructor(readonly status: number, readonly code: ReturnType<typeof managedProviderError> = null) { super(`Managed Agents HTTP ${status}`); } }
+async function provider(path: string, opts: { body?: unknown; key?: string; timeout?: number } = {}) {
   const response = await fetch(`https://api.openai.com/v1/agents${path}`, {
     redirect: "error", cache: "no-store", method: opts.body ? "POST" : "GET",
-    signal: AbortSignal.timeout(16_000),
+    signal: AbortSignal.timeout(opts.timeout ?? 16_000),
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY?.trim()}`, "OpenAI-Beta": "agents=v1",
       Accept: "application/json",
       ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.key ? { "Idempotency-Key": opts.key } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (!response.ok) { await response.body?.cancel(); throw new ManagedHttpError(response.status); }
+  if (!response.ok) {
+    if (opts.body) {
+      const code = await response.json().then(managedProviderError, () => null);
+      throw new ManagedHttpError(response.status, code);
+    }
+    await response.body?.cancel();
+    throw new ManagedHttpError(response.status);
+  }
   return response;
 }
 
@@ -154,9 +163,10 @@ async function finish(scope: BudgetScope, chatId: string, pending: z.infer<typeo
 }
 
 async function fail(scope: BudgetScope, chatId: string, id: string, providerTurn: string | null, code: ManagedTurnFailure) {
-  const { error } = await budgetRpcClient().rpc("fail_managed_agent_turn", { ...args(scope), p_chat_id: chatId, p_turn_id: id,
+  const { data, error } = await budgetRpcClient().rpc("fail_managed_agent_turn", { ...args(scope), p_chat_id: chatId, p_turn_id: id,
     p_provider_turn: providerTurn, p_failure_code: code });
   if (error) throw error;
+  return data === true;
 }
 
 async function retirePriceSession(scope: BudgetScope, chatId: string, turnId: string) {
@@ -208,6 +218,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
   schema ??= z.toJSONSchema(managedEdit, { unrepresentable: "any" });
   const descriptors = files.map(({ name, kind, path }) => ({ name, kind, path }));
   let submitting = false;
+  let sessionSnapshot: unknown;
   const mayDispatch = () => managedTurnMayDispatch(scope, input.chatId, input.turnId);
   const retire = async () => {
     await requestManagedCleanup(scope, input.chatId, input.turnId);
@@ -218,7 +229,8 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
     if (!await mayDispatch()) return retire();
     if (hasOriginals && !managedOriginalsEnabled(scope.accountId)) return retire();
     if (files.length && (!hasOriginals || sessionId)) return retire();
-    const mode = sessionId ? await sessionWebMode(sessionId, hasOriginals) :
+    if (sessionId) sessionSnapshot = await (await provider(`/sessions/${sessionId}`)).json();
+    const mode = sessionId ? webMode(sessionSnapshot, hasOriginals) :
       hasOriginals && marketPriceEnabled(scope.accountId) ? "market" :
         !hasOriginals && managedNativeWebEnabled(scope.accountId) ? "native" : "none";
     if (!sessionAllowed(scope, mode, hasOriginals)) {
@@ -246,6 +258,7 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
       }
     }
     if (!await mayDispatch()) return retire();
+    if (managedSessionBudgetReached(sessionSnapshot)) throw new ManagedHttpError(409, "session_budget_exceeded");
     submitting = true;
     const response = await provider(`/sessions/${sessionId}/events`, { key: input.turnId, body: { events: [{ type: "agent.session.input.message",
       input: messageInput(input.message, hasOriginals ? {
@@ -265,8 +278,18 @@ export async function startManagedChat(scope: BudgetScope, input: Input, files: 
   } catch (caught) {
     // Never submit again after an ambiguous acknowledgment. The reader can recover the newly accepted turn.
     if (caught instanceof ManagedHttpError) console.warn("Managed chat provider rejected admission", caught.status, submitting ? "message" : "setup");
+    if (caught instanceof ManagedHttpError && caught.code === "session_budget_exceeded") {
+      const code = caught.code;
+      if (await fail(scope, input.chatId, input.turnId, null, code)) {
+        logManagedTerminal("failed", code, false, null, { session: sessionSnapshot, providerError: code });
+      }
+      return "started" as const; // The app receipt already exists; let the chat render its terminal result.
+    }
     if (submitting && (!(caught instanceof ManagedHttpError) || caught.status >= 500 || [408, 409, 425, 429].includes(caught.status))) return "pending" as const;
-    await fail(scope, input.chatId, input.turnId, null, caught instanceof ManagedHttpError && caught.status === 404 ? "session_expired" : "dispatch_failed");
+    const code = caught instanceof ManagedHttpError && caught.status === 404 ? "session_expired" : "dispatch_failed";
+    if (await fail(scope, input.chatId, input.turnId, null, code)) {
+      logManagedTerminal("failed", code, false, null, { session: sessionSnapshot, providerError: caught instanceof ManagedHttpError ? caught.code : null });
+    }
     return "unavailable" as const;
   }
 }
@@ -287,12 +310,14 @@ async function dispatchRevision(scope: BudgetScope, chatId: string, pending: z.i
   }
   schema ??= z.toJSONSchema(managedEdit, { unrepresentable: "any" });
   try {
-    const mode = await sessionWebMode(sessionId, hasOriginals);
+    const snapshot: unknown = await (await provider(`/sessions/${sessionId}`)).json();
+    const mode = webMode(snapshot, hasOriginals);
     if (!sessionAllowed(scope, mode, hasOriginals)) return retirePriceSession(scope, chatId, pending.id);
     if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
       await requestManagedCleanup(scope, chatId, pending.id);
       return fail(scope, chatId, pending.id, null, "cancelled");
     }
+    if (managedSessionBudgetReached(snapshot)) throw new ManagedHttpError(409, "session_budget_exceeded");
     const response = await provider(`/sessions/${sessionId}/events`, { key: pending.id, body: { events: [{ type: "agent.session.input.message",
       input: messageInput(pending.message, {
         serverContract: { allowedEdit: authorizedEdit(managedBudgetIntent(pending.message), pending.budget_id, false),
@@ -305,6 +330,9 @@ async function dispatchRevision(scope: BudgetScope, chatId: string, pending: z.i
     await response.body?.cancel();
     await acknowledgeSubmission(scope, chatId, pending.id, token);
   } catch (error) {
+    if (error instanceof ManagedHttpError && error.code === "session_budget_exceeded") {
+      return fail(scope, chatId, pending.id, null, error.code);
+    }
     if (error instanceof ManagedHttpError && error.status < 500 && ![408, 409, 425, 429].includes(error.status)) {
       return fail(scope, chatId, pending.id, null, error.status === 404 ? "session_expired" : "dispatch_failed");
     }
@@ -323,14 +351,17 @@ function decodeManagedReply(raw: string, revisionToken?: string | null) {
   return managedReply.safeParse(json).data;
 }
 
-async function completeBudget(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string, providerTurn: string, raw: string, hasOriginals: boolean) {
+async function completeBudget(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string, providerTurn: string, raw: string, hasOriginals: boolean, observation: ManagedObservation) {
   const parsed = decodeManagedReply(raw, pending.revision_token);
   if (!await managedTurnMayDispatch(scope, chatId, pending.id)) {
     await requestManagedCleanup(scope, chatId, pending.id);
     return fail(scope, chatId, pending.id, null, "cancelled");
   }
   let mode;
-  try { mode = await sessionWebMode(sessionId, hasOriginals); }
+  try {
+    observation.session = await (await provider(`/sessions/${sessionId}`)).json();
+    mode = webMode(observation.session, hasOriginals);
+  }
   catch (error) {
     if (error instanceof ManagedHttpError && error.status === 404) return fail(scope, chatId, pending.id, null, "session_expired");
     throw error;
@@ -444,8 +475,14 @@ export async function readManagedChat(scope: BudgetScope, chatId: string, expect
   let chat = await getThread(scope, chatId);
   const pending = chat?.turns.find((row) => row.state === "pending" && (!expectedTurn || row.id === expectedTurn));
   if (chat && pending) {
-    await reconcileManagedTurn(scope, chatId, pending, chat.sessionId, chat.hasOriginals);
+    const observation: ManagedObservation = {};
+    await reconcileManagedTurn(scope, chatId, pending, chat.sessionId, chat.hasOriginals, observation);
     chat = await getThread(scope, chatId);
+    const terminal = chat?.turns.find(({ id }) => id === pending.id);
+    if (terminal?.state === "completed" || terminal?.state === "failed") {
+      logManagedTerminal(terminal.state, terminal.failure_code ?? null, terminal.reply?.writeStatus === "applied",
+        Math.max(0, Date.now() - Date.parse(pending.created_at)), observation);
+    }
   }
   return chat?.turns.map(({ id, locale, message, files, state, reply, failure_code, submitted_at, revision_of }) =>
     ({ id, message, files, state, reply: reply && containsCodeArtifact(reply.message) ? { ...reply, message: managedScopeMessage(locale) } : reply,
@@ -510,7 +547,7 @@ async function handleRequiredTools(scope: BudgetScope, chatId: string, id: strin
   return "waiting" as const;
 }
 
-async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null, hasOriginals: boolean) {
+async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending: z.infer<typeof turn>, sessionId: string | null, hasOriginals: boolean, observation: ManagedObservation) {
   if ((hasOriginals && !managedOriginalsEnabled(scope.accountId)) || !await managedTurnMayDispatch(scope, chatId, pending.id)) {
     await requestManagedCleanup(scope, chatId, pending.id);
     return fail(scope, chatId, pending.id, null, "cancelled");
@@ -529,6 +566,21 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
   }
   const latest = list.data.find((item) => item.subagent_id == null);
   if (!latest || latest.id === pending.provider_previous_turn) return;
+  const optionalRead = (suffix: string) => provider(`${path}${suffix}`, { timeout: 1_500 })
+    .then((response) => response.json() as Promise<unknown>).catch(() => undefined);
+  const failModel = async () => {
+    const detail = managedProviderError(latest) === null ? await optionalRead(`/turns/${latest.id}`) : undefined;
+    observation.providerTurn = detail ?? latest;
+    observation.providerError = managedProviderError(observation.providerTurn);
+    const code = observation.providerError === "session_budget_exceeded" ? observation.providerError : "model_failed";
+    if (await fail(scope, chatId, pending.id, latest.id, code)) {
+      await Promise.all([
+        optionalRead("").then((snapshot) => { observation.session = snapshot; }),
+        observation.items === undefined && optionalRead(`/turns/${latest.id}/items?limit=100&order=desc`)
+          .then((items) => { observation.items = items; }),
+      ]);
+    }
+  };
   if (latest.status === "waiting") {
     const mayResearch = !pending.revision_of && Boolean(originalEdit(managedBudgetIntent(pending.message), pending.budget_id));
     const result = await handleRequiredTools(scope, chatId, pending.id, path, latest.id, hasOriginals, mayResearch);
@@ -537,13 +589,17 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
   if (pending.revision_token && pending.submitted_at) {
     if (!["completed", "failed", "cancelled", "waiting"].includes(latest.status)) return;
     let evidence;
-    try { evidence = managedAgentRevisionEvidence(await (await provider(`${path}/turns/${latest.id}/items?limit=100&order=desc`)).json(), pending.revision_token); }
+    try {
+      const payload: unknown = await (await provider(`${path}/turns/${latest.id}/items?limit=100&order=desc`)).json();
+      evidence = managedAgentRevisionEvidence(payload, pending.revision_token);
+      if (evidence.received) { observation.items = payload; observation.providerTurn = latest; }
+    }
     catch (error) { if (!(error instanceof ManagedHttpError) || error.status !== 404) throw error; }
     if (evidence?.received) {
       if (latest.status === "completed" && decodeManagedReply(evidence.final, pending.revision_token)) {
-        return completeBudget(scope, chatId, pending, sessionId, latest.id, evidence.final, hasOriginals);
+        return completeBudget(scope, chatId, pending, sessionId, latest.id, evidence.final, hasOriginals, observation);
       }
-      if (latest.status === "failed") return fail(scope, chatId, pending.id, latest.id, "model_failed");
+      if (latest.status === "failed") return failModel();
       if (latest.status === "cancelled") return fail(scope, chatId, pending.id, latest.id, "cancelled");
       if (latest.status === "waiting") return fail(scope, chatId, pending.id, null, "action_required");
     }
@@ -553,22 +609,24 @@ async function reconcileManagedTurn(scope: BudgetScope, chatId: string, pending:
     if (Date.now() - terminalTime > 60_000) return fail(scope, chatId, pending.id, null, "incomplete");
     return;
   }
+  observation.providerTurn = latest;
   switch (latest.status) {
     case "completed": {
       let raw = "";
       try {
         const payload: unknown = await (await provider(`${path}/turns/${latest.id}/items?limit=100&order=desc`)).json();
+        observation.items = payload;
         raw = hasOriginals ? managedAgentOriginalsEvidence(payload, pending.id).final : managedAgentFinalText(payload);
       }
       catch (error) { if (!(error instanceof ManagedHttpError) || error.status !== 404) throw error; }
-      if (raw) return completeBudget(scope, chatId, pending, sessionId, latest.id, raw, hasOriginals);
+      if (raw) return completeBudget(scope, chatId, pending, sessionId, latest.id, raw, hasOriginals, observation);
       // A completion can arrive before its final item is queryable. Allow the provider to catch up.
       if (latest.completed_at != null && Date.now() - latest.completed_at * 1000 > 40_000) {
         return fail(scope, chatId, pending.id, latest.id, "incomplete");
       }
       return;
     }
-    case "failed": return fail(scope, chatId, pending.id, latest.id, "model_failed");
+    case "failed": return failModel();
     case "cancelled": return fail(scope, chatId, pending.id, latest.id, "cancelled");
     case "waiting": return fail(scope, chatId, pending.id, null, "action_required");
   }

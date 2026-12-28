@@ -1,4 +1,4 @@
--- Local only; fixtures roll back. Requires 0011 and 0012.
+-- Local only; fixtures roll back. Requires migrations through 0025.
 begin;
 insert into auth.users(id,email) values
  ('a0000000-0000-4000-8000-000000000092','managed-recovery-a@example.test'),
@@ -10,7 +10,7 @@ declare
   account uuid := (select account_id from public.account_memberships where user_id=actor);
   foreign_account uuid := (select account_id from public.account_memberships where user_id=outsider);
   chat uuid := gen_random_uuid(); job uuid := gen_random_uuid();
-  lease uuid; fresh_lease uuid; result jsonb;
+  lease uuid; fresh_lease uuid; result jsonb; saved_document jsonb;
   quote jsonb := '{"id":"managed-recovery-fixture","name":"Original version"}';
 begin
   perform account_internal.cutover_budget_account(account);
@@ -44,7 +44,21 @@ begin
   if public.finish_managed_agent_turn(account,actor,chat,job,'turn_failed_fixture','Late result','update',quote) or
     (select version from public.budgets where account_id=account and id='managed-recovery-fixture') is distinct from 2::bigint then
     raise exception 'A legitimate late result must not write after a failure'; end if;
-  if has_function_privilege('authenticated','public.claim_managed_agent_recovery(integer)','execute') or
+  select document into strict saved_document from public.budgets where account_id=account and id='managed-recovery-fixture';
+  job := gen_random_uuid();
+  result := public.begin_managed_agent_turn(account,actor,chat,job,'managed-recovery-fixture','Continue the quote','[]','en');
+  if result->>'status' is distinct from 'started' then raise exception 'Follow-up could not start'; end if;
+  if not public.fail_managed_agent_turn(account,actor,chat,job,'turn_budget_fixture','session_budget_exceeded') then
+    raise exception 'Session budget receipt missing'; end if;
+  if not exists(select from jsonb_array_elements(public.read_managed_agent_chat(account,actor,chat)->'turns') row
+    where row->>'id'=job::text and row->>'failure_code'='session_budget_exceeded' and row->>'state'='failed') then
+    raise exception 'Session budget failure not persisted'; end if;
+  if public.finish_managed_agent_turn(account,actor,chat,job,'turn_budget_fixture','Late result','update',quote,null) or
+    not exists(select from public.budgets where account_id=account and id='managed-recovery-fixture'
+      and version=2 and document=saved_document) then
+    raise exception 'A stopped follow-up must not change the last saved version'; end if;
+  if has_function_privilege('authenticated','public.fail_managed_agent_turn(uuid,uuid,uuid,uuid,text,text)','execute') or
+    has_function_privilege('authenticated','public.claim_managed_agent_recovery(integer)','execute') or
     has_function_privilege('anon','public.read_managed_agent_recovery_budget(uuid,uuid,uuid,uuid)','execute') then
     raise exception 'Queue or budget reader exposed to browser roles'; end if;
 end $$;

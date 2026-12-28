@@ -94,6 +94,7 @@ const failureCopy = {
   es: {
     dispatch_failed: "No se pudo iniciar el encargo en el modelo.",
     model_failed: "El modelo falló antes de terminar el encargo.",
+    session_budget_exceeded: "Este chat alcanzó su límite de gasto. La última versión guardada se conserva.",
     cancelled: "El encargo se interrumpió antes de terminar.",
     incomplete: "El modelo no entregó un resultado final válido.",
     action_required: "El modelo no pudo seguir con la información disponible.",
@@ -107,6 +108,7 @@ const failureCopy = {
   },
   en: {
     dispatch_failed: "The job could not start in the model.", model_failed: "The model failed before finishing the job.",
+    session_budget_exceeded: "This chat reached its spending limit. The last saved version is unchanged.",
     cancelled: "The job was interrupted before it finished.", incomplete: "The model did not deliver a valid final result.",
     action_required: "The model could not finish with the information available.", session_expired: "The model session expired before it finished.",
     timed_out: "The job ran out of time without producing a final result.", budget_changed: "The budget changed before the new instruction could be sent.", unchanged: "No changes from this job were saved.",
@@ -496,7 +498,7 @@ function ChatSession({ scope, list, controller, onAccessLost }: {
               {turn.state === "failed" && <div className={`${styles.error} space-y-1`}>
                 {turn.failure ? <>
                   <p className="font-medium">{failures[turn.failure]} {failures.unchanged}</p>
-                  <p>{["session_expired", "action_required", "timed_out", "dispatch_failed", "budget_changed"].includes(turn.failure) ? failures.newChat : failures.retry}
+                  <p>{["session_expired", "session_budget_exceeded", "action_required", "timed_out", "dispatch_failed", "budget_changed"].includes(turn.failure) ? failures.newChat : failures.retry}
                     {turn.files.length > 0 && ` ${failures.reattach}`}</p>
                 </> : <p>{t.failed}</p>}
               </div>}
