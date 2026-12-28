@@ -25,6 +25,15 @@ Para una prueba de bajo consumo, usa la [memoria ficticia de pintura](fixtures/m
 
 En un presupuesto versionado, abre **Historial de versiones** en el editor. La lista muestra la versión actual y las anteriores con su fecha y origen. Elige la que quieres recuperar y pulsa **Restaurar**. Se recupera el presupuesto completo como una versión nueva; no se borra lo que estaba antes. Guarda o resuelve tus cambios locales primero. Si alguien guardó otra versión mientras consultabas el historial, actualízalo y vuelve a elegir.
 
+## Diagnóstico de coste y fallos (#99)
+
+Los logs privados del servidor incluyen el evento JSON `managed_turn_terminal_v1`: resultado de la app, si se guardó una versión, error normalizado, duración, tokens, gasto acumulado de sesión y recuentos de herramientas donde están disponibles. No incluyen IDs, mensajes, consultas, URLs ni contenido de archivos. No exportar las trazas completas del proveedor como logs de la app. Aplicar la migración `0025` antes de desplegar el nuevo código, después de cumplir la [lista de verificación de producción](supabase-operations.md#production-release-gate-back-up-verify-then-migrate). Si ya hay turnos con `session_budget_exceeded`, no volver a una versión del servidor que no reconozca ese código: podría dejar de leer esas conversaciones. Para una reversión de la app, usar una versión que mantenga la lectura de ese estado.
+
+- `null` significa que no hay una lectura fiable; `0` es un valor reportado. Los recuentos de herramientas solo se emiten si se recibió una página completa de ítems del turno; no incluyen la búsqueda aislada en Responses. No sumar el gasto acumulado de cada turno para estimar la factura. Los logs son best-effort y pueden duplicarse si coinciden dos lectores.
+- `session_budget_exceeded` indica el tope de **esa sesión**, no el del proyecto ni un límite de tokens. No se aumenta el tope ni se reenvía el turno. El chat explica el límite y permite continuar manualmente en un chat nuevo; la versión guardada sigue disponible.
+
+Comprobación de aceptación: con una cuenta ficticia, guardar un presupuesto y disparar un fallo de gasto explícito en el seguimiento (proveedor simulado o proyecto desechable). Verificar el código del turno, que la versión y el documento no cambian, que no se vuelve a enviar el turno y que el log no contiene los datos de prueba. Como control, comprobar que un límite del proyecto no aparece como gasto agotado del chat. Mantener el benchmark de coste y los ajustes de modelo fuera de esta comprobación.
+
 ## Historial del piloto anterior
 
 Se retiraron el asistente anterior, la pantalla y API de propuestas, y la carga con extracción privada. No se borraron los registros históricos ni los objetos almacenados. Los presupuestos versionados, los originales del chat gestionado y el mantenimiento operativo tienen sus propios controles y políticas de retención.
